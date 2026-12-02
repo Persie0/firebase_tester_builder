@@ -27,7 +27,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout caller app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           fetch-depth: 0
@@ -64,7 +64,7 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           # The command-line tools are installed by setup-android itself.
           # Installing the legacy "tools" package also pulls the emulator and
@@ -72,7 +72,7 @@ jobs:
           packages: platform-tools
 
       - name: Checkout Android project detector
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Persie0/firebase_tester_builder
           ref: main
@@ -130,7 +130,7 @@ jobs:
 
       - name: Setup standalone Gradle
         if: steps.project.outputs.type == 'gradle-system'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
 
@@ -196,7 +196,7 @@ jobs:
       - name: Upload workflow artifact
         id: artifact_upload
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP_NAME }}-debug-${{ env.SHORT_SHA }}
           path: ${{ env.APK_PATH }}
