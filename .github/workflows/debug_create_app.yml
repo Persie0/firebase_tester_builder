@@ -41,7 +41,7 @@ jobs:
     steps:
       - name: Validate repository token
         env:
-          REPO_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN }}
+          REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -99,10 +99,10 @@ jobs:
           echo "Resolved target: $OWNER/$APP${REF:+@$REF}"
 
       - name: Checkout target app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ steps.target.outputs.owner }}/${{ steps.target.outputs.app }}
-          token: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
           ref: ${{ steps.target.outputs.ref }}
           fetch-depth: 0
 
@@ -124,12 +124,12 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
       - name: Checkout Android project detector
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Persie0/firebase_tester_builder
           ref: ${{ github.sha }}
@@ -187,7 +187,7 @@ jobs:
 
       - name: Setup standalone Gradle
         if: steps.project.outputs.type == 'gradle-system'
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
 
@@ -263,7 +263,7 @@ jobs:
           ls -lh "$OUT"
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.target.outputs.app }}-debug-${{ env.SHORT_SHA }}
           path: ${{ env.APK_PATH }}
@@ -271,9 +271,8 @@ jobs:
           retention-days: 3
 
       - name: Publish APK to target GitHub Release
-        continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
