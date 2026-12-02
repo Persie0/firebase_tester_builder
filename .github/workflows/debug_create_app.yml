@@ -285,8 +285,11 @@ jobs:
             exit 1
           fi
 
+          publish_failed=false
           if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --repo "$TARGET_REPO" --clobber
+            if ! gh release upload "$TAG" "$APK_PATH" --repo "$TARGET_REPO" --clobber; then
+              publish_failed=true
+            fi
           else
             if ! gh release create "$TAG" "$APK_PATH" \
               --repo "$TARGET_REPO" \
@@ -294,9 +297,20 @@ jobs:
               --title "$TITLE" \
               --notes "$NOTES" \
               --prerelease; then
-              echo '::warning::APK build succeeded, but release publishing was denied. The Actions artifact remains available.'
-              exit 1
+              publish_failed=true
             fi
+          fi
+
+          if [ "$publish_failed" = true ]; then
+            echo '::warning::APK built successfully, but the token cannot publish a Release. Grant the token Contents: read/write access to the target repository; the Actions artifact is still available.'
+            {
+              echo "### APK built; Release publishing skipped"
+              echo "- Repository: $TARGET_REPO"
+              echo "- Commit: $TARGET_SHA"
+              echo "- Artifact: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              echo "- Required token permission: Contents read/write on the target repository"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
 
           RELEASE_URL="$(gh release view "$TAG" --repo "$TARGET_REPO" --json url --jq .url)"
