@@ -189,7 +189,7 @@ jobs:
         if: steps.project.outputs.type == 'gradle-system'
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '8.12.1'
 
       - name: Install requested NDK
         shell: bash
