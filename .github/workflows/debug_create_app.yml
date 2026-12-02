@@ -287,7 +287,7 @@ jobs:
 
           publish_failed=false
           if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            if ! gh release upload "$TAG" "$APK_PATH" --repo "$TARGET_REPO" --clobber; then
+            if ! gh release upload "$TAG" "$APK_PATH" --repo "$TARGET_REPO" --clobber >/dev/null 2>&1; then
               publish_failed=true
             fi
           else
@@ -296,7 +296,7 @@ jobs:
               --target "$TARGET_SHA" \
               --title "$TITLE" \
               --notes "$NOTES" \
-              --prerelease; then
+              --prerelease >/dev/null 2>&1; then
               publish_failed=true
             fi
           fi
