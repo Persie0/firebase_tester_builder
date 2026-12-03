@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: 'Repository name under the selected owner (for example 3dimageapp)'
+        description: 'Repository name, owner/repo, or GitHub repository URL'
         required: true
         type: string
       owner:
-        description: 'GitHub repository owner'
+        description: 'GitHub repository owner (used only for bare repository names)'
         required: false
         default: 'Persie0'
         type: string
@@ -85,8 +85,21 @@ jobs:
             fi
           fi
 
-          if [ -z "$APP" ]; then
-            echo '::error::No target app was resolved.'
+          # Accept a bare repository name, owner/repo, or a GitHub repository URL.
+          APP="$(printf '%s' "$APP" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
+          APP="${APP%/}"
+          APP="${APP#https://github.com/}"
+          APP="${APP#http://github.com/}"
+          APP="${APP#github.com/}"
+          APP="${APP%.git}"
+
+          if [[ "$APP" == */* ]]; then
+            OWNER="${APP%%/*}"
+            APP="${APP#*/}"
+          fi
+
+          if [[ ! "$OWNER" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ || ! "$APP" =~ ^[A-Za-z0-9_.-]+$ || "$APP" == '.' || "$APP" == '..' ]]; then
+            echo '::error::Invalid repository. Enter a repository name, owner/repo, or https://github.com/owner/repo.'
             exit 1
           fi
 
