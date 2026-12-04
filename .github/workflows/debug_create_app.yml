@@ -244,7 +244,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$PROJECT_ROOT/gradlew"
-          (cd "$PROJECT_ROOT" && ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace)
+          log="$RUNNER_TEMP/gradle-diagnostics.log"
+          if ! (cd "$PROJECT_ROOT" && ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace) 2>&1 | tee "$log"; then
+            python3 -c 'import sys; s=open(sys.argv[1]).read().split("* What went wrong:"); print("::error::"+s[-1].split("* Try:")[0].strip().replace("%","%25").replace("\n","%0A")[:5000])' "$log"
+            exit 1
+          fi
 
       - name: Build Android debug APK with standalone Gradle
         if: steps.project.outputs.type == 'gradle-system'
