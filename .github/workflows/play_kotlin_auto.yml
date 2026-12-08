@@ -16,6 +16,7 @@ on:
           - NetworkDoctor
           - video_upscaler_android
           - SkipSilencePlayer
+          - sam3app
         default: Audiobooster
       publish_to_play:
         description: 'Upload release to Google Play (disable for apps without Play signing/setup)'
@@ -55,6 +56,7 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.app != 'sam3app'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -883,3 +885,35 @@ jobs:
             (cd "$PROJECT_ROOT" && "$GRADLE_CMD" --stop)
           fi
           pkill -f GradleDaemon || true
+
+  segma:
+    if: inputs.app == 'sam3app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch Segma native release
+        env:
+          GH_TOKEN: ${{ secrets.SEGMA_RELEASE_TOKEN || secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
+          BRANCH: ${{ inputs.branch }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+          APK: ${{ inputs.build_apk }}
+          ROBO: ${{ inputs.run_tests }}
+          TRACK: ${{ inputs.play_track }}
+          PROJECT_DIR: ${{ inputs.project_dir }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::Missing token with Actions write access to perzis/sam3app."; exit 1; }
+          if [[ -n "$PROJECT_DIR" && "$PROJECT_DIR" != android ]]; then
+            echo "::error::Segma's native project is fixed at android/."
+            exit 1
+          fi
+          branch="${BRANCH:-main}"
+          gh workflow run play_auto.yml --repo perzis/sam3app --ref "$branch" \
+            -f publish_to_play="$PUBLISH" -f build_apk="$APK" \
+            -f run_tests="$ROBO" -f play_track="$TRACK"
+          {
+            echo "### Segma release dispatched"
+            echo "Build, signing, store credentials and logs live in Segma's repository."
+            echo "[View Segma release runs](https://github.com/perzis/sam3app/actions/workflows/play_auto.yml)"
+            echo "Dispatch is not confirmation of successful publication."
+          } >> "$GITHUB_STEP_SUMMARY"
