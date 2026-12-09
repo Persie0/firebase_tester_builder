@@ -615,9 +615,30 @@ jobs:
             export SENTRY_PROJECT
 
             echo "Using GlitchTip CLI for $SENTRY_URL ($SENTRY_ORG/$SENTRY_PROJECT)"
-            curl -fsSL https://glitchtip.com/install.sh | sh
-            export PATH="$HOME/.local/bin:$PATH"
-            command -v glitchtip-cli >/dev/null || {
+            export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+            # Retry the entire installer, including its binary download.
+            # Keep TLS verification enabled and fall back to the official crate.
+            installer="$(mktemp)"
+            for attempt in 1 2 3; do
+              if curl --fail --silent --show-error --location \
+                  --connect-timeout 15 --max-time 60 \
+                  --retry 2 --retry-all-errors \
+                  https://glitchtip.com/install.sh -o "$installer" &&
+                  timeout 120 sh "$installer" &&
+                  glitchtip-cli --version; then
+                break
+              fi
+              echo "::warning::GlitchTip CLI installation attempt $attempt failed."
+              if [ "$attempt" -lt 3 ]; then
+                sleep "$((attempt * 5))"
+              fi
+            done
+            rm -f "$installer"
+            if ! glitchtip-cli --version; then
+              echo '::warning::Binary installation failed; trying the official Cargo crate.'
+              CARGO_NET_RETRY=3 timeout 600 cargo install glitchtip-cli --version 1.0.0 --locked
+            fi
+            glitchtip-cli --version || {
               echo '::error::glitchtip-cli installation failed.'
               exit 1
             }
