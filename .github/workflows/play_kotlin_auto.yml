@@ -339,10 +339,17 @@ jobs:
           if [ -z "$COMPILE_SDK" ]; then
             COMPILE_SDK="$(grep -oP 'release\s*\(\s*\K[0-9]+' "$BUILD_FILE" | head -n1 || true)"
           fi
+          # Gradle's compileSdk { version = release(37) { minorApiLevel = 1 } }
+          # requires platforms;android-37.1, not platforms;android-37.0.
+          COMPILE_SDK_MINOR=""
+          if [ -n "$COMPILE_SDK" ] && grep -qE 'minorApiLevel[[:space:]]*=' "$BUILD_FILE"; then
+            COMPILE_SDK_MINOR="$(grep -oP 'minorApiLevel[[:space:]]*=[[:space:]]*\\K[0-9]+' "$BUILD_FILE" | head -n1 || true)"
+          fi
           echo "PACKAGE_NAME=$PACKAGE_NAME" >> "$GITHUB_ENV"
           echo "COMPILE_SDK=$COMPILE_SDK" >> "$GITHUB_ENV"
+          echo "COMPILE_SDK_MINOR=$COMPILE_SDK_MINOR" >> "$GITHUB_ENV"
           echo "Package: $PACKAGE_NAME"
-          echo "Compile SDK: ${COMPILE_SDK:-project default}"
+          echo "Compile SDK: ${COMPILE_SDK:-project default}${COMPILE_SDK_MINOR:+.$COMPILE_SDK_MINOR}"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -355,9 +362,13 @@ jobs:
           set -euo pipefail
           if [ -n "${COMPILE_SDK:-}" ]; then
             SDK_PLATFORM="platforms;android-$COMPILE_SDK"
-            if [ "$COMPILE_SDK" = "37" ]; then
-              # Android API 37 is published as a minor-version platform (37.0).
+            if [ -n "${COMPILE_SDK_MINOR:-}" ]; then
+              SDK_PLATFORM="platforms;android-$COMPILE_SDK.$COMPILE_SDK_MINOR"
+            elif [ "$COMPILE_SDK" = "37" ]; then
+              # Legacy API 37 projects without an explicit minor use 37.0.
               SDK_PLATFORM="platforms;android-37.0"
+            fi
+            if [ "$COMPILE_SDK" = "37" ]; then
               sdkmanager 'build-tools;37.0.0' >/dev/null || sdkmanager --channel=3 'build-tools;37.0.0' >/dev/null
             fi
             if ! sdkmanager "$SDK_PLATFORM" >/dev/null; then
