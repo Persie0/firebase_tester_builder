@@ -73,3 +73,7 @@ contained a plaintext CLI auth token. The lines have been removed from the
 current checkout; **the token remains in Git history and must be rotated** in
 GlitchTip. Replace the builder's `GLITCHTIP_AUTH_TOKEN` secret with the rotated
 value. Never recover the old value into this documentation.
+
+## Skip Silence Player (optional diagnostics)
+
+Unlike the earlier apps, Skip Silence reads its DSN from the Gradle environment. On Play releases, set `SKIP_SILENCE_GLITCHTIP_DSN` (repository Actions secret), `SKIP_SILENCE_GLITCHTIP_PROJECT` and `SKIP_SILENCE_GLITCHTIP_PROJECT_ID` (repository Actions variables) to its own existing GlitchTip project. The workflow verifies the HTTPS host, project ID and distinct slug, and passes the DSN to Gradle without printing it. With no DSN, release proceeds with reporting and mapping upload disabled. Test/artifact-only releases intentionally leave reporting disabled. Do not copy another app's DSN.

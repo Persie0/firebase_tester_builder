@@ -125,7 +125,7 @@ jobs:
           echo 'Prepared the existing Resistor Scanner Google Play signing identity.'
 
       - name: Checkout release policy
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         uses: actions/checkout@v4
         with:
           repository: 'Persie0/firebase_tester_builder'
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ inputs.app == 'SkipSilencePlayer' && '21' || '17' }}
 
       - name: Checkout Android project detector
         uses: actions/checkout@v4
@@ -209,6 +209,9 @@ jobs:
         shell: bash
         env:
           KOTLIN_APP: ${{ inputs.app }}
+          SKIP_SILENCE_DSN: ${{ secrets.SKIP_SILENCE_GLITCHTIP_DSN }}
+          SKIP_SILENCE_PROJECT: ${{ vars.SKIP_SILENCE_GLITCHTIP_PROJECT }}
+          SKIP_SILENCE_PROJECT_ID: ${{ vars.SKIP_SILENCE_GLITCHTIP_PROJECT_ID }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -247,6 +250,29 @@ jobs:
               ),
           }
           app = os.environ["KOTLIN_APP"]
+          if app == "SkipSilencePlayer":
+              dsn = os.environ.get("SKIP_SILENCE_DSN", "").strip()
+              project = os.environ.get("SKIP_SILENCE_PROJECT", "").strip()
+              expected_id = os.environ.get("SKIP_SILENCE_PROJECT_ID", "").strip()
+              if not dsn:
+                  print("Skip Silence: no DSN configured; crash reporting and mapping upload disabled.")
+                  raise SystemExit(0)
+              if not re.fullmatch(r"https://[A-Za-z0-9]+@persie0\.duckdns\.org/[0-9]+", dsn):
+                  raise SystemExit("::error::Invalid Skip Silence GlitchTip DSN")
+              url = urlsplit(dsn)
+              if not expected_id.isdecimal() or url.path.strip("/") != expected_id:
+                  raise SystemExit("::error::Skip Silence DSN project ID does not match configured project")
+              if expected_id in {value[1] for value in apps.values()}:
+                  raise SystemExit("::error::Skip Silence must have its own GlitchTip project")
+              if not re.fullmatch(r"[a-zA-Z0-9_-]+", project) or project in {value[2] for value in apps.values()}:
+                  raise SystemExit("::error::Configure a distinct Skip Silence GlitchTip project slug")
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+                  env.write(f"GLITCHTIP_DSN={dsn}\n")
+                  env.write(f"SENTRY_URL={url.scheme}://{url.hostname}\n")
+                  env.write("SENTRY_ORG=personal\n")
+                  env.write(f"SENTRY_PROJECT={project}\n")
+              print(f"GlitchTip: personal/{project} (project ID {expected_id})")
+              raise SystemExit(0)
           if app not in apps:
               raise SystemExit(f"::error::Unknown Kotlin app: {app}")
           source, expected_id, project = apps[app]
@@ -332,6 +358,7 @@ jobs:
             if [ "$COMPILE_SDK" = "37" ]; then
               # Android API 37 is published as a minor-version platform (37.0).
               SDK_PLATFORM="platforms;android-37.0"
+              sdkmanager 'build-tools;37.0.0' >/dev/null || sdkmanager --channel=3 'build-tools;37.0.0' >/dev/null
             fi
             if ! sdkmanager "$SDK_PLATFORM" >/dev/null; then
               echo "::warning::SDK $SDK_PLATFORM not on stable channel; retrying preview channels."
@@ -349,7 +376,7 @@ jobs:
           fi
 
       - name: Set keystore secrets
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         shell: bash
         run: |
           set -euo pipefail
@@ -362,7 +389,7 @@ jobs:
           fi
 
       - name: Configure keystore
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         shell: bash
         run: |
           set -euo pipefail
@@ -405,6 +432,20 @@ jobs:
             exit 1
           fi
           echo "KEYSTORE_PATH=$(realpath "$KEYSTORE_PATH")" >> "$GITHUB_ENV"
+
+      - name: Verify Skip Silence upload signing identity
+        if: inputs.app == 'SkipSilencePlayer'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PACKAGE_NAME" = 'at.persie0.skipsilenceplayer'
+          test -s "$KEYSTORE_PATH"
+          test -n "$STORE_PASS" && test -n "$KEY_PASS" || {
+            echo '::error::STORE_PASSWORD and KEY_PASSWORD must be configured for Skip Silence signing.'
+            exit 1
+          }
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" >/dev/null
+          echo 'Existing Skip Silence upload keystore verified.'
 
       - name: Verify Video Upscaler upload signing identity
         if: inputs.app == 'video_upscaler_android' && inputs.publish_to_play
@@ -460,7 +501,7 @@ jobs:
           } >> "$PROPS"
 
       - name: Run Kotlin unit tests and release lint
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         shell: bash
         run: |
           set -euo pipefail
@@ -566,6 +607,15 @@ jobs:
           print(f'Local Gradle versionCode: {local}')
           print(f'Next Android versionCode: {next_code}')
           PY
+
+      - name: Resolve artifact-only Skip Silence version
+        if: inputs.app == 'SkipSilencePlayer' && !inputs.publish_to_play
+        shell: bash
+        run: |
+          set -euo pipefail
+          CODE="$(grep -oP 'versionCode\s*=\s*\K[0-9]+' "$BUILD_FILE" | head -n1)"
+          test -n "$CODE"
+          echo "BUILD_NUMBER=$CODE" >> "$GITHUB_ENV"
 
       - name: Apply release version to Gradle app
         if: inputs.publish_to_play
@@ -744,7 +794,7 @@ jobs:
           PY
 
       - name: Enforce global R8 25% gate
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         shell: bash
         run: |
           set -euo pipefail
@@ -763,7 +813,7 @@ jobs:
 
       # Equivalent to Flutter debug-symbol upload, but Android uses R8 mapping.txt.
       - name: Sentry / GlitchTip R8 mapping upload
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play && (inputs.app != 'SkipSilencePlayer' || env.SENTRY_PROJECT != '')
         continue-on-error: true
         env:
           GLITCHTIP_AUTH_TOKEN: ${{ secrets.GLITCHTIP_AUTH_TOKEN }}
@@ -811,11 +861,11 @@ jobs:
           glitchtip-cli debug-files upload "$MAPPING"
 
       - name: Download bundletool
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         run: wget -q https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar -O bundletool.jar
 
       - name: Verify built versionCode
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         shell: bash
         run: |
           set -euo pipefail
@@ -827,7 +877,7 @@ jobs:
           echo "Verified AAB versionCode $ACTUAL"
 
       - name: Extract universal APK
-        if: inputs.publish_to_play && (inputs.build_apk || inputs.run_tests)
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && (inputs.build_apk || inputs.run_tests)
         shell: bash
         run: |
           set -euo pipefail
@@ -836,7 +886,7 @@ jobs:
           mv extracted_apk/universal.apk app-release.apk
 
       - name: Upload universal release APK artifact
-        if: inputs.publish_to_play && inputs.build_apk
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.build_apk
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.app }}-kotlin-release-apk-${{ env.BUILD_NUMBER }}
@@ -862,17 +912,17 @@ jobs:
           tracks: ${{ inputs.play_track }}
 
       - name: Authenticate to Google Cloud
-        if: inputs.publish_to_play && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
         uses: google-github-actions/auth@v2
         with:
           credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
 
       - name: Set up Cloud SDK
-        if: inputs.publish_to_play && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Run Firebase Test Lab
-        if: inputs.publish_to_play && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
         run: |
           gcloud firebase test android run             --app=app-release.apk             --type=robo             --device=model=MediumPhone.arm,version=34             --timeout=300s             --no-auto-google-login
 

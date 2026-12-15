@@ -57,6 +57,23 @@ class KotlinPlayAutoTest(unittest.TestCase):
         self.assertIn("inputs.publish_to_play", self.kotlin)
         self.assertIn("AAB_PATH=$AAB_PATH", self.kotlin)
 
+    def test_skip_silence_release_is_not_blocked_by_missing_dsn(self):
+        self.assertIn('if app == "SkipSilencePlayer":', self.kotlin)
+        self.assertIn('secrets.SKIP_SILENCE_GLITCHTIP_DSN', self.kotlin)
+        self.assertIn('vars.SKIP_SILENCE_GLITCHTIP_PROJECT_ID', self.kotlin)
+        self.assertIn('Skip Silence must have its own GlitchTip project', self.kotlin)
+        self.assertIn('crash reporting and mapping upload disabled', self.kotlin)
+        self.assertIn("env.SENTRY_PROJECT != ''", self.kotlin)
+
+    def test_skip_silence_signed_artifact_and_firebase_test_lab_without_play_upload(self):
+        self.assertIn("Verify Skip Silence upload signing identity", self.kotlin)
+        self.assertIn("at.persie0.skipsilenceplayer", self.kotlin)
+        self.assertIn("Resolve artifact-only Skip Silence version", self.kotlin)
+        self.assertIn("(inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests", self.kotlin)
+        self.assertIn("inputs.app == 'SkipSilencePlayer' && '21' || '17'", self.kotlin)
+        self.assertIn("build-tools;37.0.0", self.kotlin)
+        self.assertIn("- name: Upload Android release to Play Store\n        if: inputs.publish_to_play\n", self.kotlin)
+
     def test_release_and_debug_workflows_are_separate(self):
         self.assertNotIn("build_variant", self.kotlin)
         self.assertNotIn(":app:assembleDebug", self.kotlin)
