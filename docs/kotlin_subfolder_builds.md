@@ -29,7 +29,9 @@ The project wrapper is used if available; otherwise standalone Gradle is configu
 
 **Debug APK:** Actions → **Debug Create App**, set `app=SkipSilencePlayer`, `owner=Persie0`, and leave `project_dir` blank or set `kotlin-android`. The workflow builds `:app:testDebugUnitTest :app:assembleDebug` and publishes a debug APK artifact/prerelease.
 
-**Release AAB:** Actions → **Kotlin Play Store Automation**, choose `app=SkipSilencePlayer`, leave `project_dir` blank or set `kotlin-android`, and set `publish_to_play=false` until signing and a Play listing are configured. The workflow builds `:app:bundleRelease` and uploads the AAB artifact. An artifact-only AAB is not necessarily Play-signed.
+**Release AAB:** Actions → **Kotlin Play Store Automation**, choose `app=SkipSilencePlayer`, leave `project_dir` blank or set `kotlin-android`. The workflow uses the app's existing upload keystore and the shared `STORE_PASSWORD` / `KEY_PASSWORD` secrets, Java 21 and Android SDK 37.0. Set `publish_to_play=false` to build a signed test AAB without uploading to Play; enable `build_apk` for a signed universal APK, or `run_tests` for Firebase Test Lab Robo tests. Set `publish_to_play=true` and `play_track=internal` only after the app listing, service account, signing identity and permission declarations are ready. The Play workflow resolves the next versionCode automatically. Artifact-only mode retains the source versionCode.
+
+Skip Silence diagnostics are disabled unless the app-specific `SKIP_SILENCE_GLITCHTIP_DSN` secret and matching project ID/slug variables are configured (see [GlitchTip setup](kotlin-glitchtip.md)).
 
 Existing configured Kotlin apps use the previous release signing, Play version selection, EULA refresh, R8 verification, GlitchTip mapping uploads, and optional Firebase Test Lab when `publish_to_play=true`.
 
