@@ -125,7 +125,7 @@ jobs:
           echo 'Prepared the existing Resistor Scanner Google Play signing identity.'
 
       - name: Checkout release policy
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
         uses: actions/checkout@v4
         with:
           repository: 'Persie0/firebase_tester_builder'
