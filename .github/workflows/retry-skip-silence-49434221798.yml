@@ -1,0 +1,26 @@
+name: One-off Skip Silence release retry
+on:
+  push:
+    branches:
+      - ci/retry-skip-silence-49434221798
+    paths:
+      - .github/workflows/retry-skip-silence-49434221798.yml
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Dispatch corrected main workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run play_kotlin_auto.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f app=SkipSilencePlayer \
+            -f publish_to_play=true \
+            -f build_apk=true \
+            -f run_tests=false \
+            -f play_track=internal
