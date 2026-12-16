@@ -103,7 +103,7 @@ jobs:
           echo "BUILD_NAME=$(date -u +'%Y%m%d%H%M%S')" >> "$GITHUB_ENV"
       - name: Build and verify Android release
         working-directory: kotlin-android
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:bundleRelease
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:bundleRelease :app:assembleRelease
       - name: Upload Play Store AAB artifact
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +118,31 @@ jobs:
           packageName: at.persie0.skipsilenceplayer
           releaseFiles: kotlin-android/app/build/outputs/bundle/release/app-release.aab
           tracks: ${{ inputs.play_track }}
+      - name: Upload universal release APK artifact
+        if: inputs.build_apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkipSilencePlayer-release-apk-${{ env.BUILD_NUMBER }}
+          path: kotlin-android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 3
+      - name: Authenticate to Google Cloud
+        if: inputs.run_tests
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
+      - name: Set up Cloud SDK
+        if: inputs.run_tests
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Run Firebase Test Lab
+        if: inputs.run_tests
+        run: |
+          gcloud firebase test android run \
+            --app=kotlin-android/app/build/outputs/apk/release/app-release.apk \
+            --type=robo \
+            --device=model=MediumPhone.arm,version=34 \
+            --timeout=300s \
+            --no-auto-google-login
 
   build:
     if: inputs.app != 'SkipSilencePlayer'
