@@ -31,6 +31,7 @@ on:
           - norwegian_yoyillo
           - ImagePdfScaler
           - uniminder
+          - SkipSilencePlayer
         default: noise_remover
       build_apk:
         description: 'Build Universal APK (Telegram upload disabled)'
@@ -60,7 +61,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build_skip_silence_player:
+    if: inputs.app == 'SkipSilencePlayer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'Persie0/SkipSilencePlayer'
+          token: ${{ secrets.GH_TOKEN }}
+          ref: ${{ inputs.branch }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21.x'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Configure signing
+        working-directory: kotlin-android
+        shell: bash
+        env:
+          STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${STORE_PASS:-}" || -z "${KEY_PASS:-}" ]]; then
+            echo "::error::STORE_PASSWORD and KEY_PASSWORD secrets are required"
+            exit 1
+          fi
+          sed -i "s/#{KEYSTORE_PASS}#/${STORE_PASS}/g" key.properties
+          sed -i "s/#{KEYSTORE_KEY_PASS}#/${KEY_PASS}/g" key.properties
+      - name: Set Play version code
+        working-directory: kotlin-android
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER="$(date -u +%s)"
+          sed -i "s/versionCode = 1/versionCode = ${BUILD_NUMBER}/" app/build.gradle.kts
+          echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUILD_NAME=$(date -u +'%Y%m%d%H%M%S')" >> "$GITHUB_ENV"
+      - name: Build and verify Android release
+        working-directory: kotlin-android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:bundleRelease
+      - name: Upload Play Store AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkipSilencePlayer-play-aab-${{ env.BUILD_NUMBER }}
+          path: kotlin-android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload Android release to Play Store
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          packageName: at.persie0.skipsilenceplayer
+          releaseFiles: kotlin-android/app/build/outputs/bundle/release/app-release.aab
+          tracks: ${{ inputs.play_track }}
+
   build:
+    if: inputs.app != 'SkipSilencePlayer'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
