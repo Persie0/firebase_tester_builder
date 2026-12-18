@@ -3,6 +3,8 @@
 
 import argparse
 import os
+import re
+import tomllib
 from pathlib import Path
 
 SKIP_DIRS = {
@@ -10,6 +12,65 @@ SKIP_DIRS = {
     ".firebase_builder", ".firebase_builder_detector", ".firebase_builder_helpers",
     "vendor", ".idea", "old", "out",
 }
+
+
+# Minimum versions from https://developer.android.com/build/releases/about-agp
+AGP_GRADLE_VERSIONS = {
+    (8, 11): "8.13", (8, 12): "8.13", (8, 13): "8.13",
+    (9, 0): "9.1.0", (9, 1): "9.3.1", (9, 2): "9.4.1",
+    (9, 3): "9.5.0", (9, 4): "9.6.0", (9, 5): "9.6.0",
+}
+ANDROID_PLUGIN = r"com\.android\.(?:application|library|test|dynamic-feature)"
+VERSION = r"(\d+)\.(\d+)(?:\.[0-9A-Za-z.+-]+)?"
+DEFAULT_GRADLE_VERSION = "8.12.1"
+
+
+def standalone_gradle_version(root: Path) -> str:
+    """Choose a compatible Gradle for projects without a wrapper."""
+    plugin_version = None
+    for relative in (
+        "build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle",
+        "app/build.gradle.kts", "app/build.gradle",
+    ):
+        path = root / relative
+        if not path.is_file():
+            continue
+        source = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        source = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("//"))
+        match = re.search(
+            rf"""["']{ANDROID_PLUGIN}["']\s*\)?\s*version\s*(?:\(\s*)?["']{VERSION}""",
+            source,
+        )
+        if not match:
+            match = re.search(rf"""["']com\.android\.tools\.build:gradle:{VERSION}""", source)
+        if match:
+            plugin_version = tuple(map(int, match.groups()))
+            break
+
+    if plugin_version is None:
+        catalog = root / "gradle" / "libs.versions.toml"
+        if catalog.is_file():
+            try:
+                data = tomllib.loads(catalog.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            for plugin in data.get("plugins", {}).values():
+                if isinstance(plugin, str):
+                    plugin_id, _, version = plugin.partition(":")
+                elif isinstance(plugin, dict):
+                    plugin_id = plugin.get("id", "")
+                    version = plugin.get("version", "")
+                    if isinstance(version, dict):
+                        version = data.get("versions", {}).get(version.get("ref", ""), "")
+                else:
+                    continue
+                if re.fullmatch(ANDROID_PLUGIN, plugin_id) and isinstance(version, str):
+                    match = re.match(VERSION, version)
+                    if match:
+                        plugin_version = tuple(map(int, match.groups()))
+                        break
+
+    return AGP_GRADLE_VERSIONS.get(plugin_version, DEFAULT_GRADLE_VERSION)
 
 
 def is_gradle_app(root: Path, require_kotlin: bool) -> bool:
@@ -62,12 +123,15 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[s
     root = candidates[0]
     build_file = next(root / "app" / name for name in ("build.gradle.kts", "build.gradle") if (root / "app" / name).is_file())
     wrapper = (root / "gradlew").is_file()
-    return {
+    result = {
         "type": "gradle-wrapper" if wrapper else "gradle-system",
         "root": str(root.relative_to(workspace)) or ".",
         "has_wrapper": str(wrapper).lower(),
         "build_file": str(build_file.relative_to(workspace)),
     }
+    if not wrapper:
+        result["gradle_version"] = standalone_gradle_version(root)
+    return result
 
 
 def main() -> None:

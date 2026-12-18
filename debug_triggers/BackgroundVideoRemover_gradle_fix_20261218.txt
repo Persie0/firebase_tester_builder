@@ -1,0 +1,3 @@
+app=BackgroundVideoRemover
+owner=Persie0
+requested_sha=1aab42e79e6a8115adc6b9ce5845784a7672a160
