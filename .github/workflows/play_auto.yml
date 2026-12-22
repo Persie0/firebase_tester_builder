@@ -31,6 +31,7 @@ on:
           - norwegian_yoyillo
           - ImagePdfScaler
           - uniminder
+          - stem
           - SkipSilencePlayer
         default: noise_remover
       build_apk:
