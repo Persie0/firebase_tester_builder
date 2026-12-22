@@ -921,6 +921,7 @@ jobs:
           packageName: ${{ env.PACKAGE_NAME }}
           releaseFiles: ${{ env.AAB_PATH }}
           tracks: ${{ inputs.play_track }}
+          changesNotSentForReview: ${{ inputs.play_track != 'internalsharing' }}
 
       - name: Authenticate to Google Cloud
         if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
