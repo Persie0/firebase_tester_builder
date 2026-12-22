@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout selected app
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: 'Persie0/${{ inputs.app }}'
           token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
@@ -71,7 +71,7 @@ jobs:
       # committing another copy of its private key to this Android repo.
       - name: Checkout Audiobooster signing identity
         if: inputs.app == 'video_upscaler_android' && inputs.publish_to_play
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: 'Persie0/Audiobooster'
           token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
@@ -126,7 +126,7 @@ jobs:
 
       - name: Checkout release policy
         if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: 'Persie0/firebase_tester_builder'
           ref: 0cd9231227c5a26c686916f68f8630ce5a465e6f
@@ -135,13 +135,13 @@ jobs:
             .github/scripts/verify_r8_min_scores.py
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ inputs.app == 'SkipSilencePlayer' && '21' || '17' }}
 
       - name: Checkout Android project detector
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: Persie0/firebase_tester_builder
           ref: ${{ github.sha }}
@@ -168,7 +168,7 @@ jobs:
       # release time, not the possibly outdated copy committed in each app.
       - name: Checkout latest EULA repository
         if: inputs.publish_to_play
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: 'Persie0/Persie0.github.io'
           token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN || github.token }}
@@ -352,7 +352,7 @@ jobs:
           echo "Compile SDK: ${COMPILE_SDK:-project default}${COMPILE_SDK_MINOR:+.$COMPILE_SDK_MINOR}"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
@@ -474,7 +474,7 @@ jobs:
           echo 'Upload keystore and application identity verified.'
 
       - name: Cache Gradle dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -785,7 +785,7 @@ jobs:
           symbol_prefix = "BUNDLE-METADATA/com.android.tools.build.debugsymbols/"
           symbols = [
               entry for entry in entries
-              if entry.startswith(symbol_prefix) and entry.endswith(".dbg")
+              if entry.startswith(symbol_prefix) and entry.endswith((".dbg", ".sym"))
           ]
           native_libraries = [
               entry for entry in entries
@@ -898,7 +898,7 @@ jobs:
 
       - name: Upload universal release APK artifact
         if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.build_apk
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.app }}-kotlin-release-apk-${{ env.BUILD_NUMBER }}
           path: app-release.apk
@@ -906,7 +906,7 @@ jobs:
           retention-days: 3
 
       - name: Upload Play Store AAB artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.app }}-kotlin-play-aab-${{ env.BUILD_NUMBER }}
           path: ${{ env.AAB_PATH }}
