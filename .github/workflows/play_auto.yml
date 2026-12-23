@@ -67,16 +67,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: 'Persie0/SkipSilencePlayer'
           token: ${{ secrets.GH_TOKEN }}
           ref: ${{ inputs.branch }}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: zulu
           java-version: '21.x'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
       - name: Configure signing
@@ -106,7 +106,7 @@ jobs:
         working-directory: kotlin-android
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:bundleRelease :app:assembleRelease
       - name: Upload Play Store AAB artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SkipSilencePlayer-play-aab-${{ env.BUILD_NUMBER }}
           path: kotlin-android/app/build/outputs/bundle/release/app-release.aab
@@ -121,7 +121,7 @@ jobs:
           tracks: ${{ inputs.play_track }}
       - name: Upload universal release APK artifact
         if: inputs.build_apk
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SkipSilencePlayer-release-apk-${{ env.BUILD_NUMBER }}
           path: kotlin-android/app/build/outputs/apk/release/app-release.apk
@@ -129,12 +129,12 @@ jobs:
           retention-days: 3
       - name: Authenticate to Google Cloud
         if: inputs.run_tests
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
       - name: Set up Cloud SDK
         if: inputs.run_tests
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
       - name: Run Firebase Test Lab
         if: inputs.run_tests
         run: |
@@ -150,7 +150,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The Uniminder app is stored in Persie0/student (not Persie0/uniminder).
           repository: ${{ inputs.app == 'uniminder' && 'Persie0/student' || format('Persie0/{0}', inputs.app) }}
@@ -158,7 +158,7 @@ jobs:
           ref: ${{ inputs.branch }}
 
       - name: Checkout release policy
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: 'Persie0/firebase_tester_builder'
           ref: bd526e0abc13b330e0bff5b8bde2b82ce48b67d2
@@ -168,7 +168,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Checkout EULA repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: 'Persie0/Persie0.github.io'
           token: ${{ secrets.GH_TOKEN }}
@@ -181,7 +181,7 @@ jobs:
           cp -rf eula_repo/static/. assets/eula/static/
           rm -rf eula_repo
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: zulu
           java-version: '21.x'
@@ -234,7 +234,7 @@ jobs:
           channel: stable
 
       - name: Cache Gradle dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -265,7 +265,7 @@ jobs:
           echo "Package: $PACKAGE_NAME"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
@@ -281,7 +281,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Free disk space
-        uses: endersonmenezes/free-disk-space@v2
+        uses: endersonmenezes/free-disk-space@v3
         with:
           remove_android: false
           remove_dotnet: false
@@ -791,7 +791,7 @@ jobs:
 
       - name: Upload universal release APK artifact
         if: inputs.build_apk
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.app }}-release-apk-${{ env.BUILD_NUMBER }}
           path: app-release.apk
@@ -799,7 +799,7 @@ jobs:
           retention-days: 3
 
       - name: Upload Play Store AAB artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.app }}-play-aab-${{ env.BUILD_NUMBER }}
           path: build/app/outputs/bundle/release/app-release.aab
@@ -809,7 +809,7 @@ jobs:
       # Telegram upload disabled.
       # - name: Checkout Telegram uploader
       #   if: inputs.build_apk
-      #   uses: actions/checkout@v4
+      #   uses: actions/checkout@v7
       #   with:
       #     repository: Persie0/github_torrent_downloader
       #     token: ${{ secrets.GH_TOKEN }}
@@ -817,7 +817,7 @@ jobs:
 
       # - name: Set up Python for Telegram
       #   if: inputs.build_apk
-      #   uses: actions/setup-python@v5
+      #   uses: actions/setup-python@v7
       #   with:
       #     python-version: '3.10'
 
@@ -843,13 +843,13 @@ jobs:
 
       - name: Authenticate to Google Cloud
         if: inputs.run_tests
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
 
       - name: Set up Cloud SDK
         if: inputs.run_tests
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
 
       - name: Run Firebase Test Lab
         if: inputs.run_tests
