@@ -2,7 +2,9 @@
 
 Both central Android release workflows use `.github/scripts/publish_play.py`.
 Internal testing creates a Play edit, uploads the AAB (resumably), updates the
-internal track, then commits the edit. The automatic review commit omits
+internal track, then commits the edit. The Play HTTP timeout is five minutes
+so large bundles can finish server-side validation; interrupted uploads resume
+the same session (up to three recoveries) instead of restarting the release. The automatic review commit omits
 `changesNotSentForReview` completely. If Play explicitly requires a manual
 review submission, it retries only the commit on the same edit with that
 parameter set to true and logs a notice. Other upload and commit errors remain
