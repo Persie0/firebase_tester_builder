@@ -96,6 +96,81 @@ class PublishPlayTests(unittest.TestCase):
         client.internalappsharingartifacts().uploadbundle(packageName="com.example", media_body=media)
         client.edits().bundles().upload(packageName="com.example", editId="test-edit", media_body=media)
 
+    def test_play_transport_allows_slow_bundle_processing(self):
+        client = publisher.build_service(AnonymousCredentials())
+        self.assertEqual(client._http.http.timeout, 300)
+
+    def test_interrupted_final_chunk_queries_same_session_without_reupload(self):
+        client = publisher.build_service(AnonymousCredentials())
+        media = publisher.MediaFileUpload(
+            str(self.bundle), resumable=True, mimetype="application/octet-stream",
+        )
+        request = client.edits().bundles().upload(packageName="com.example",
+                                                  editId="test-edit", media_body=media)
+        session = "https://example.com/resumable"
+        with patch.object(request.http.http, "request", side_effect=[
+            (httplib2.Response({"status": "200", "location": session}), b""),
+            TimeoutError("The read operation timed out"),
+            (httplib2.Response({"status": "200"}), b'{"versionCode": 12}'),
+        ]) as send, patch.object(publisher.time, "sleep"):
+            self.assertEqual(publisher.upload(request), {"versionCode": 12})
+        self.assertEqual(send.call_count, 3)
+        # One session initialization, one data PUT, then an empty status PUT.
+        probe = send.call_args_list[-1]
+        self.assertEqual(probe.args[:2], (session, "PUT"))
+        self.assertEqual(probe.kwargs["headers"]["Content-Range"], "bytes */6")
+        self.assertEqual(probe.kwargs["headers"]["content-length"], "0")
+
+    def test_interrupted_chunk_resumes_server_reported_offset(self):
+        client = publisher.build_service(AnonymousCredentials())
+        media = publisher.MediaFileUpload(
+            str(self.bundle), resumable=True, mimetype="application/octet-stream", chunksize=3,
+        )
+        request = client.edits().bundles().upload(packageName="com.example",
+                                                  editId="test-edit", media_body=media)
+        session = "https://example.com/resumable"
+        with patch.object(request.http.http, "request", side_effect=[
+            (httplib2.Response({"status": "200", "location": session}), b""),
+            ConnectionResetError("connection reset"),
+            (httplib2.Response({"status": "308", "range": "bytes=0-2"}), b""),
+            (httplib2.Response({"status": "200"}), b'{"versionCode": 12}'),
+        ]) as send, patch.object(publisher.time, "sleep"):
+            self.assertEqual(publisher.upload(request), {"versionCode": 12})
+        self.assertEqual(send.call_count, 4)
+        self.assertEqual(send.call_args.kwargs["headers"]["Content-Range"], "bytes 3-5/6")
+
+    def test_transient_http_error_resumes_existing_session(self):
+        client = publisher.build_service(AnonymousCredentials())
+        media = publisher.MediaFileUpload(
+            str(self.bundle), resumable=True, mimetype="application/octet-stream",
+        )
+        request = client.edits().bundles().upload(packageName="com.example",
+                                                  editId="test-edit", media_body=media)
+        session = "https://example.com/resumable"
+        with patch.object(request.http.http, "request", side_effect=[
+            (httplib2.Response({"status": "200", "location": session}), b""),
+            (httplib2.Response({"status": "503"}), b'{"error":{"message":"Unavailable"}}'),
+            (httplib2.Response({"status": "200"}), b'{"versionCode": 12}'),
+        ]) as send, patch.object(publisher.time, "sleep"):
+            self.assertEqual(publisher.upload(request), {"versionCode": 12})
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(send.call_args.kwargs["headers"]["Content-Range"], "bytes */6")
+
+    def test_upload_recovery_is_bounded_and_only_for_transient_errors(self):
+        request = Mock()
+        request.resumable_uri = "https://example.com/resumable"
+        request.next_chunk.side_effect = TimeoutError("timeout")
+        with patch.object(publisher.time, "sleep"):
+            with self.assertRaises(TimeoutError):
+                publisher.upload(request)
+        self.assertEqual(request.next_chunk.call_count, 4)
+
+        request.reset_mock()
+        request.next_chunk.side_effect = error("Invalid bundle")
+        with self.assertRaises(HttpError):
+            publisher.upload(request)
+        request.next_chunk.assert_called_once()
+
     def test_every_central_play_upload_uses_the_helper(self):
         for name, count in (("play_auto.yml", 2), ("play_kotlin_auto.yml", 1)):
             text = (REPO / ".github/workflows" / name).read_text()

@@ -6,8 +6,11 @@ Google Play requires the parameter to be absent for automatic-review apps.
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
+import httplib2
+from google_auth_httplib2 import AuthorizedHttp
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -16,13 +19,46 @@ from googleapiclient.http import MediaFileUpload
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 
 
+# Play validates the uploaded bundle before sending its final response.
+# The default client timeout of 60 seconds is insufficient for large AABs.
+PLAY_HTTP_TIMEOUT_SECONDS = 300
+MAX_UPLOAD_RECOVERIES = 3
+TRANSIENT_UPLOAD_STATUSES = {408, 429, 500, 502, 503, 504}
+
+
+def build_service(credentials):
+    http = AuthorizedHttp(credentials, http=httplib2.Http(timeout=PLAY_HTTP_TIMEOUT_SECONDS))
+    return build("androidpublisher", "v3", http=http, cache_discovery=False)
+
+
 def upload(request):
     """Resume the same upload rather than retrying the whole release."""
     result = None
+    recoveries = 0
     while result is None:
-        progress, result = request.next_chunk(num_retries=3)
+        try:
+            # Let the outer loop resume after a failed PUT, querying the
+            # server's accepted range before sending any more bytes.
+            progress, result = request.next_chunk(num_retries=0)
+        except (TimeoutError, ConnectionError, httplib2.ServerNotFoundError, HttpError) as error:
+            if isinstance(error, HttpError) and error.resp.status not in TRANSIENT_UPLOAD_STATUSES:
+                raise
+            if recoveries >= MAX_UPLOAD_RECOVERIES:
+                raise
+            recoveries += 1
+            if request.resumable_uri:
+                # The pinned Google client sets its error state after an
+                # interrupted PUT; next_chunk probes that same session.
+                print(f"Upload interrupted; checking existing session "
+                      f"({recoveries}/{MAX_UPLOAD_RECOVERIES}).", flush=True)
+            else:
+                print(f"Upload session initialization interrupted; retrying "
+                      f"({recoveries}/{MAX_UPLOAD_RECOVERIES}).", flush=True)
+            time.sleep(2 ** recoveries)
+            continue
         if progress:
-            print(f"Bundle upload: {progress.progress():.0%}", flush=True)
+            print(f"Bundle bytes acknowledged: {progress.progress():.1%}", flush=True)
+    print("Google Play confirmed bundle upload.", flush=True)
     return result
 
 
@@ -92,8 +128,7 @@ def main():
     credentials = service_account.Credentials.from_service_account_info(
         json.loads(os.environ["SERVICE_ACCOUNT_JSON"]), scopes=[SCOPE],
     )
-    service = build("androidpublisher", "v3", credentials=credentials,
-                    cache_discovery=False)
+    service = build_service(credentials)
     publish(service, args.package, args.bundle, args.track)
 
 
