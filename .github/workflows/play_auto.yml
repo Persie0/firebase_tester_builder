@@ -253,7 +253,11 @@ jobs:
           key_file="$RUNNER_TEMP/filerepair-upload.jks"
           printf '%s' "$FILE_REPAIR_KEYSTORE_B64" | base64 --decode > "$key_file"
           test -s "$key_file"
-          keytool -list -keystore "$key_file" -storepass:env STORE_PASS -alias "$KEY_ALIAS" >/dev/null
+          # Verify the alias is an accessible private key and the supplied key
+          # password works, not merely that the store contains a certificate.
+          # The certificate request is local-only and discarded.
+          keytool -certreq -keystore "$key_file" -storepass:env STORE_PASS \
+            -keypass:env KEY_PASS -alias "$KEY_ALIAS" >/dev/null
           {
             echo "KEYSTORE_PATH=$key_file"
             echo "KEY_ALIAS=$KEY_ALIAS"
@@ -284,8 +288,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ inputs.app }}" == "filerepairapp" ]]; then
-            # The app's Gradle applicationId is configurable via this env var,
-            # so do not fall back to its unrelated Kotlin namespace.
+            # Pin the Play package through the app's Gradle release ID
+            # override instead of relying on the namespace or source regex.
             echo "FILE_REPAIR_APPLICATION_ID=at.persie0.filerepair" >> "$GITHUB_ENV"
             echo "PACKAGE_NAME=at.persie0.filerepair" >> "$GITHUB_ENV"
             echo "Package: at.persie0.filerepair"
@@ -816,7 +820,7 @@ jobs:
         if: inputs.build_apk || inputs.run_tests || inputs.app == 'filerepairapp'
         run: wget -q https://github.com/google/bundletool/releases/download/1.15.6/bundletool-all-1.15.6.jar -O bundletool.jar
 
-      - name: Verify File Repair bundle package
+      - name: Verify File Repair bundle package and version
         if: inputs.app == 'filerepairapp'
         shell: bash
         run: |
@@ -826,7 +830,12 @@ jobs:
             echo "::error::Unexpected File Repair bundle package: $actual"
             exit 1
           fi
-          echo "Verified File Repair package: $actual"
+          actual_version="$(java -jar bundletool.jar dump manifest --bundle=build/app/outputs/bundle/release/app-release.aab --xpath=/manifest/@android:versionCode | tr -d '\r\n')"
+          if [[ "$actual_version" != "$BUILD_NUMBER" ]]; then
+            echo "::error::Unexpected File Repair versionCode: $actual_version (expected $BUILD_NUMBER)"
+            exit 1
+          fi
+          echo "Verified File Repair package: $actual, versionCode: $actual_version"
 
       - name: Extract universal APK
         if: inputs.build_apk || inputs.run_tests
