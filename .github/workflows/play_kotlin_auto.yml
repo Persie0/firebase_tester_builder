@@ -921,7 +921,9 @@ jobs:
           packageName: ${{ env.PACKAGE_NAME }}
           releaseFiles: ${{ env.AAB_PATH }}
           tracks: ${{ inputs.play_track }}
-          changesNotSentForReview: ${{ inputs.play_track != 'internalsharing' }}
+          # SkipSilencePlayer is configured for automatic review in Play Console.
+          # Keep the existing manual-review behavior for the other Kotlin apps.
+          changesNotSentForReview: ${{ inputs.app != 'SkipSilencePlayer' && inputs.play_track != 'internalsharing' }}
 
       - name: Authenticate to Google Cloud
         if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
