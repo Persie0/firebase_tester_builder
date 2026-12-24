@@ -32,6 +32,7 @@ on:
           - ImagePdfScaler
           - uniminder
           - stem
+          - filerepairapp
           - SkipSilencePlayer
         default: noise_remover
       build_apk:
@@ -187,6 +188,7 @@ jobs:
           java-version: '21.x'
 
       - name: Set keystore secrets
+        if: inputs.app != 'filerepairapp'
         shell: bash
         run: |
           set -euo pipefail
@@ -202,6 +204,7 @@ jobs:
           fi
 
       - name: Configure keystore
+        if: inputs.app != 'filerepairapp'
         shell: bash
         run: |
           set -euo pipefail
@@ -229,6 +232,43 @@ jobs:
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
+      # File Repair deliberately has no release keystore in its source repo.
+      # Use the upload key registered for this package, never another app's key
+      # or the debug key. Dedicated passwords override the shared defaults.
+      - name: Prepare File Repair release signing
+        if: inputs.app == 'filerepairapp'
+        shell: bash
+        env:
+          FILE_REPAIR_KEYSTORE_B64: ${{ secrets.FILE_REPAIR_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.FILE_REPAIR_STORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.FILE_REPAIR_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FILE_REPAIR_KEY_ALIAS || 'key' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FILE_REPAIR_KEYSTORE_B64" || -z "$STORE_PASS" || -z "$KEY_PASS" || -z "$KEY_ALIAS" ]]; then
+            echo '::error::Configure FILE_REPAIR_KEYSTORE_B64, the matching store/key passwords, and the upload key alias (default: key).'
+            exit 1
+          fi
+          umask 077
+          key_file="$RUNNER_TEMP/filerepair-upload.jks"
+          printf '%s' "$FILE_REPAIR_KEYSTORE_B64" | base64 --decode > "$key_file"
+          test -s "$key_file"
+          # Verify the alias is an accessible private key and the supplied key
+          # password works, not merely that the store contains a certificate.
+          # The certificate request is local-only and discarded.
+          keytool -certreq -keystore "$key_file" -storepass:env STORE_PASS \
+            -keypass:env KEY_PASS -alias "$KEY_ALIAS" >/dev/null
+          {
+            echo "KEYSTORE_PATH=$key_file"
+            echo "KEY_ALIAS=$KEY_ALIAS"
+            echo "STORE_PASS=$STORE_PASS"
+            echo "KEY_PASS=$KEY_PASS"
+            echo "FILE_REPAIR_KEYSTORE=$key_file"
+            echo "FILE_REPAIR_KEY_ALIAS=$KEY_ALIAS"
+            echo "FILE_REPAIR_STORE_PASSWORD=$STORE_PASS"
+            echo "FILE_REPAIR_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -247,6 +287,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${{ inputs.app }}" == "filerepairapp" ]]; then
+            # Pin the Play package through the app's Gradle release ID
+            # override instead of relying on the namespace or source regex.
+            echo "FILE_REPAIR_APPLICATION_ID=at.persie0.filerepair" >> "$GITHUB_ENV"
+            echo "PACKAGE_NAME=at.persie0.filerepair" >> "$GITHUB_ENV"
+            echo "Package: at.persie0.filerepair"
+            exit 0
+          fi
           FILE="$(find android/app -type f \( -name build.gradle -o -name build.gradle.kts \) 2>/dev/null | head -n 1 || true)"
           if [ -z "$FILE" ]; then
             echo "::error::android/app build.gradle(.kts) not found"
@@ -769,8 +817,25 @@ jobs:
           fi
 
       - name: Download bundletool
-        if: inputs.build_apk || inputs.run_tests
+        if: inputs.build_apk || inputs.run_tests || inputs.app == 'filerepairapp'
         run: wget -q https://github.com/google/bundletool/releases/download/1.15.6/bundletool-all-1.15.6.jar -O bundletool.jar
+
+      - name: Verify File Repair bundle package and version
+        if: inputs.app == 'filerepairapp'
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(java -jar bundletool.jar dump manifest --bundle=build/app/outputs/bundle/release/app-release.aab --xpath=/manifest/@package | tr -d '\r\n')"
+          if [[ "$actual" != "at.persie0.filerepair" || "$actual" != "$PACKAGE_NAME" ]]; then
+            echo "::error::Unexpected File Repair bundle package: $actual"
+            exit 1
+          fi
+          actual_version="$(java -jar bundletool.jar dump manifest --bundle=build/app/outputs/bundle/release/app-release.aab --xpath=/manifest/@android:versionCode | tr -d '\r\n')"
+          if [[ "$actual_version" != "$BUILD_NUMBER" ]]; then
+            echo "::error::Unexpected File Repair versionCode: $actual_version (expected $BUILD_NUMBER)"
+            exit 1
+          fi
+          echo "Verified File Repair package: $actual, versionCode: $actual_version"
 
       - name: Extract universal APK
         if: inputs.build_apk || inputs.run_tests
@@ -860,6 +925,11 @@ jobs:
             --device=model=MediumPhone.arm,version=34 \
             --timeout=300s \
             --no-auto-google-login
+
+      - name: Remove temporary File Repair upload keystore
+        if: always() && inputs.app == 'filerepairapp'
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/filerepair-upload.jks"
 
       - name: Stop Gradle daemons
         if: always()
