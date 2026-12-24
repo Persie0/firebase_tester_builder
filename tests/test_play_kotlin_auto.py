@@ -105,7 +105,7 @@ class KotlinPlayAutoTest(unittest.TestCase):
 
     def test_release_policy_and_play_upload_are_preserved(self):
         gate = self.kotlin.index("verify_r8_min_scores.py")
-        upload = self.kotlin.index("r0adkll/upload-google-play")
+        upload = self.kotlin.index("/publish_play.py \\", gate)
         self.assertLess(gate, upload)
         self.assertIn("retention-days: 3", self.kotlin)
 

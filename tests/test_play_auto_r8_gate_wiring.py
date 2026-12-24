@@ -16,7 +16,7 @@ class PlayAutoR8GateWiringTest(unittest.TestCase):
 
     def test_global_gate_runs_before_play_upload(self):
         gate = self.text.index("verify_r8_min_scores.py")
-        upload = self.text.index("r0adkll/upload-google-play")
+        upload = self.text.index("/publish_play.py \\", gate)
         self.assertLess(gate, upload)
 
     def test_missing_app_specific_verifier_does_not_skip_global_gate(self):

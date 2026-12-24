@@ -80,6 +80,19 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - name: Checkout shared Play helpers
+        uses: actions/checkout@v7
+        with:
+          repository: Persie0/firebase_tester_builder
+          ref: ${{ github.sha }}
+          path: .firebase_builder
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/play_native_symbols.py
+            .github/scripts/publish_play.py
+          sparse-checkout-cone-mode: false
+      - name: Install Play API helper
+        run: python -m pip install --quiet google-api-python-client==2.204.1
       - name: Configure signing
         working-directory: kotlin-android
         shell: bash
@@ -103,9 +116,13 @@ jobs:
           sed -i "s/versionCode = 1/versionCode = ${BUILD_NUMBER}/" app/build.gradle.kts
           echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
           echo "BUILD_NAME=$(date -u +'%Y%m%d%H%M%S')" >> "$GITHUB_ENV"
+      - name: Configure Skip Silence native debug symbols
+        run: python3 .firebase_builder/.github/scripts/play_native_symbols.py configure kotlin-android/app/build.gradle.kts
       - name: Build and verify Android release
         working-directory: kotlin-android
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:bundleRelease :app:assembleRelease
+      - name: Inspect Skip Silence native debug symbols
+        run: python3 .firebase_builder/.github/scripts/play_native_symbols.py inspect kotlin-android/app/build/outputs/bundle/release/app-release.aab kotlin-android/app/build
       - name: Upload Play Store AAB artifact
         uses: actions/upload-artifact@v7
         with:
@@ -114,12 +131,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Upload Android release to Play Store
-        uses: r0adkll/upload-google-play@v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.SERVICE_ACCOUNT_JSON }}
-          packageName: at.persie0.skipsilenceplayer
-          releaseFiles: kotlin-android/app/build/outputs/bundle/release/app-release.aab
-          tracks: ${{ inputs.play_track }}
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ inputs.play_track }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .firebase_builder/.github/scripts/publish_play.py \
+            --package at.persie0.skipsilenceplayer --bundle kotlin-android/app/build/outputs/bundle/release/app-release.aab --track "$PLAY_TRACK"
       - name: Upload universal release APK artifact
         if: inputs.build_apk
         uses: actions/upload-artifact@v7
@@ -162,10 +181,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: 'Persie0/firebase_tester_builder'
-          ref: bd526e0abc13b330e0bff5b8bde2b82ce48b67d2
+          ref: ${{ github.sha }}
           path: .firebase_builder
           sparse-checkout: |
             .github/scripts/verify_r8_min_scores.py
+            .github/scripts/play_native_symbols.py
+            .github/scripts/publish_play.py
           sparse-checkout-cone-mode: false
 
       - name: Checkout EULA repository
@@ -331,7 +352,7 @@ jobs:
           fi
 
       - name: Install Play API helper
-        run: python -m pip install --quiet google-auth requests
+        run: python -m pip install --quiet google-auth requests google-api-python-client==2.204.1
 
       - name: Resolve next Play versionCode
         env:
@@ -505,43 +526,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          # Flutter and native Kotlin builds use different app module locations.
-          if os.environ.get("BUILD_FILE"):
-              path = Path(os.environ["BUILD_FILE"])
-          else:
-              candidates = [
-                  Path("android/app/build.gradle.kts"),
-                  Path("android/app/build.gradle"),
-              ]
-              path = next((candidate for candidate in candidates if candidate.is_file()), None)
-
-          if path is None or not path.is_file():
-              raise SystemExit("::error::Android app Gradle build file not found")
-
-          source = path.read_text(encoding="utf-8")
-          without_comments = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
-          without_comments = re.sub(r"(?m)^\s*//[^\n]*$", "", without_comments)
-          existing = re.search(
-              r"\bdebugSymbolLevel\b\s*(?:=\s*|\s+)[\"'](?:FULL|SYMBOL_TABLE)[\"']",
-              without_comments,
-          )
-          if existing:
-              print(f"Existing native symbol setting preserved: {path}")
-          else:
-              quote = '"' if path.suffix == ".kts" else "'"
-              statement = (
-                  "\n// CI: attach native crash symbols to the Google Play app bundle.\n"
-                  f"android.buildTypes.getByName({quote}release{quote})"
-                  f".ndk.debugSymbolLevel = {quote}SYMBOL_TABLE{quote}\n"
-              )
-              path.write_text(source + statement, encoding="utf-8")
-              print(f"Enabled native SYMBOL_TABLE debug symbols in {path}")
-          PY
+          BUILD_FILE=android/app/build.gradle.kts
+          if [ ! -f "$BUILD_FILE" ]; then BUILD_FILE=android/app/build.gradle; fi
+          python3 .firebase_builder/.github/scripts/play_native_symbols.py configure "$BUILD_FILE"
 
       - name: Build app bundle
         env:
@@ -605,39 +592,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          bundle = Path(os.environ.get("AAB_PATH") or "build/app/outputs/bundle/release/app-release.aab")
-          if not bundle.is_file():
-              raise SystemExit(f"::error::AAB missing for native-symbol check: {bundle}")
-
-          with ZipFile(bundle) as archive:
-              entries = archive.namelist()
-
-          symbol_prefix = "BUNDLE-METADATA/com.android.tools.build.debugsymbols/"
-          symbols = [
-              entry for entry in entries
-              if entry.startswith(symbol_prefix) and entry.endswith(".dbg")
-          ]
-          native_libraries = [
-              entry for entry in entries
-              if entry.endswith(".so") and "/lib/" in f"/{entry}"
-          ]
-
-          if symbols:
-              print(f"Play AAB includes {len(symbols)} native debug symbol file(s).")
-          elif native_libraries:
-              print(
-                  "::warning::AAB contains native libraries but no embedded native "
-                  "debug symbols. Upstream/prebuilt .so files may already be stripped; "
-                  "check Gradle's native debug metadata extraction messages."
-              )
-          else:
-              print("No native libraries found in AAB; native symbols are not required.")
-          PY
+          python3 .firebase_builder/.github/scripts/play_native_symbols.py inspect build/app/outputs/bundle/release/app-release.aab build/app android/app/build
 
       - name: Enforce global R8 25% gate
         shell: bash
@@ -835,12 +790,14 @@ jobs:
       #       --message "${{ inputs.app }} $BUILD_NAME ($BUILD_NUMBER) universal APK from GitHub Actions run #${{ github.run_number }}"
 
       - name: Upload Android release to Play Store
-        uses: r0adkll/upload-google-play@v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.SERVICE_ACCOUNT_JSON }}
-          packageName: ${{ env.PACKAGE_NAME }}
-          releaseFiles: build/app/outputs/bundle/release/app-release.aab
-          tracks: ${{ inputs.play_track }}
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ inputs.play_track }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .firebase_builder/.github/scripts/publish_play.py \
+            --package "$PACKAGE_NAME" --bundle build/app/outputs/bundle/release/app-release.aab --track "$PLAY_TRACK"
 
       - name: Authenticate to Google Cloud
         if: inputs.run_tests
