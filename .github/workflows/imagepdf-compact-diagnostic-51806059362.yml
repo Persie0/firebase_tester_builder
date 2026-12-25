@@ -16,13 +16,13 @@ jobs:
         with:
           repository: Persie0/ImagePdfScaler
           token: ${{ secrets.GH_TOKEN }}
-          ref: 4f25bcfb5d9f972c530427a725aa6b15667d7604
+          ref: 747169d8e8600b2cb07f56d06904f47bb1e01c64
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Isolate remaining compact regression (aggregate only)
+      - name: Static analysis and focused regressions (aggregate only)
         shell: bash
         run: |
           set -euo pipefail
@@ -32,6 +32,13 @@ jobs:
             echo "Dependency resolution failed."
             exit 1
           fi
+          result=0
+          if flutter analyze >"$log_file" 2>&1; then
+            echo "Static analysis: PASS"
+          else
+            echo "Static analysis: FAIL"
+            result=1
+          fi
           python3 - <<'PY'
           from pathlib import Path
           p = Path("test/editor_page_logic_test.dart")
@@ -39,56 +46,42 @@ jobs:
           a = whole.index("  testWidgets('compact app bar keeps the paper picker")
           b = whole.index("  testWidgets(", a + 5)
           s = whole[a:b]
-          target = """    await tester.tap(find.byKey(const ValueKey('open-paper-picker')));
-              await tester.pumpAndSettle();"""
-          target = target.replace("\n    ", "\n")
-          target = "    await tester.tap(find.byKey(const ValueKey('open-paper-picker')));\n    await tester.pumpAndSettle();"
-          if s.count(target) != 1:
-              raise SystemExit("Diagnostic anchor mismatch")
-          patch = """    print('CHECKPOINT_BEFORE_PAPER_OPEN');
-              final old = FlutterError.onError!;
-              FlutterError.onError = (details) {
-                try {
-                  print(details.toString());
-                } catch (_) {}
-                old(details);
-              };
-              try {
-                await tester.tap(find.byKey(const ValueKey('open-paper-picker')));
-                await tester.pumpAndSettle();
-              } finally {
-                FlutterError.onError = old;
-              }
-              print('CHECKPOINT_AFTER_PAPER_OPEN');
+          target = "    expect(tester.getRect(customPaper).right, lessThanOrEqualTo(320));\n    expect(tester.takeException(), isNull);"
+          replacement = """    final customBounds = tester.getRect(customPaper);
+              final pickerBounds = tester.getRect(find.byType(PaperSizePicker));
+              final exception = tester.takeException();
+              print(customBounds.right <= 320 ? 'CUSTOM_BOUNDS_OK' : 'CUSTOM_BOUNDS_FAIL');
+              print(pickerBounds.right <= 320 ? 'SHEET_BOUNDS_OK' : 'SHEET_BOUNDS_FAIL');
+              print(exception == null ? 'PICKER_EXCEPTION_NONE' :
+                  exception.toString().contains('RenderFlex overflowed') ? 'PICKER_EXCEPTION_OVERFLOW' : 'PICKER_EXCEPTION_OTHER');
+              expect(customBounds.right, lessThanOrEqualTo(320));
+              expect(exception, isNull);
           """
-          s = s.replace(target, patch)
-          s = s.replace("    expect(find.byType(PaperSizePicker), findsOneWidget);", "    expect(find.byType(PaperSizePicker), findsOneWidget);\n    print('CHECKPOINT_PICKER_PRESENT');")
-          s = s.replace("    expect(customPaper.hitTestable(), findsOneWidget);", "    expect(customPaper.hitTestable(), findsOneWidget);\n    print('CHECKPOINT_CUSTOM_ACTION_VISIBLE');")
-          p.write_text("import 'package:flutter/foundation.dart' show FlutterError;\n" + whole[:a] + s + whole[b:])
+          assert s.count(target) == 1
+          p.write_text(whole[:a] + s.replace(target, replacement) + whole[b:])
           PY
-          result=0
-          flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1 || result=$?
+          if flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1; then
+            echo "Compact layout regression: PASS"
+          else
+            echo "Compact layout regression: FAIL"
+            result=1
+          fi
           python3 - "$log_file" <<'PY'
-          import re, sys
           from pathlib import Path
+          import sys
           s = Path(sys.argv[1]).read_text(errors="replace")
-          for label in ("BEFORE_PAPER_OPEN", "AFTER_PAPER_OPEN", "PICKER_PRESENT", "CUSTOM_ACTION_VISIBLE"):
-              print(f"Compact checkpoint {label}: {'reached' if 'CHECKPOINT_'+label in s else 'not reached'}")
-          print(f"Layout overflow detected: {'yes' if 'RenderFlex overflowed' in s else 'no'}")
-          print(f"Unmatched exception detected: {'yes' if 'EXCEPTION CAUGHT' in s else 'no'}")
-          overflow = re.findall(r"The relevant error-causing widget was:\s*([^\n]+)", s)
-          categories = {
-              "editor shell": "editor_page.dart",
-              "editor toolbar": "default_editor_toolbar.dart",
-              "paper picker": "paper_size_picker.dart",
-              "button control": "outlined_button.dart",
-              "dropdown control": "dropdown.dart",
-              "input decorator": "input_decorator.dart",
-              "horizontal scrolling": "edge_aware_horizontal_scroll.dart",
-          }
-          for label, marker in categories.items():
-              print(f"Overflow in {label}: {sum(marker in x for x in overflow)}")
-          print(f"Other overflow categories: {sum(not any(marker in x for marker in categories.values()) for x in overflow)}")
-          print(f"Total layout overflow diagnostics: {len(overflow)}")
+          for name, states in (
+              ("CUSTOM_BOUNDS", ("OK", "FAIL")),
+              ("SHEET_BOUNDS", ("OK", "FAIL")),
+              ("PICKER_EXCEPTION", ("NONE", "OVERFLOW", "OTHER")),
+          ):
+              outcome = next((state for state in states if name+"_"+state in s), "not reached")
+              print(f"Compact {name}: {outcome}")
           PY
+          if flutter test test/editor_page_logic_test.dart --plain-name 'billing-enabled release exposes subscription menu entries' --reporter expanded >"$log_file" 2>&1; then
+            echo "Subscription menu regression: PASS"
+          else
+            echo "Subscription menu regression: FAIL"
+            result=1
+          fi
           exit "$result"
