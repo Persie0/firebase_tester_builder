@@ -32,10 +32,14 @@ def registered_app(registry, app):
     signing = entry.get("signing", "dedicated")
     if signing not in {"shared-kotlin", "dedicated"}:
         raise ValueError("Invalid upload signing profile")
+    install_revenuecat = entry.get("install_revenuecat", False)
+    if not isinstance(install_revenuecat, bool) or (install_revenuecat and entry.get("billing") is not True):
+        raise ValueError("RevenueCat installation requires a registered billing app")
     return dict(repository="Persie0/" + app, package=entry["package"],
                 preset=preset, project_dir=str(project_dir),
                 secret_prefix=entry["secret_prefix"], signing=signing,
-                billing=str(bool(entry.get("billing", False))).lower())
+                billing=str(bool(entry.get("billing", False))).lower(),
+                install_revenuecat=str(install_revenuecat).lower())
 
 
 def read_preset(project, preset, package, require_billing=False):
@@ -73,6 +77,22 @@ def read_preset(project, preset, package, require_billing=False):
         if not (project / "android/revenue_cat/revenue_cat.release.aar").is_file():
             raise ValueError("RevenueCat release AAR is missing")
     return file, cfg, section
+
+
+def enable_revenuecat(project, preset, package):
+    """Enable the installed plugin only on the registered Android AAB preset."""
+    project = Path(project)
+    file, cfg, section = read_preset(project, preset, package)
+    if "com.android.vending.BILLING" not in section.get("permissions/custom_permissions", ""):
+        raise ValueError("Billing permission missing from registered billing app")
+    if not (project / "addons/godotx_revenue_cat/plugin.cfg").is_file():
+        raise ValueError("RevenueCat editor plugin is missing")
+    if not (project / "android/revenue_cat/revenue_cat.release.aar").is_file():
+        raise ValueError("RevenueCat release AAR is missing")
+    section["revenue_cat/enable_revenue_cat"] = "true"
+    with file.open("w", encoding="utf-8") as output:
+        cfg.write(output, space_around_delimiters=False)
+    read_preset(project, preset, package, require_billing=True)
 
 
 def version_codes(service, package):
@@ -153,6 +173,10 @@ def main():
     resolve.add_argument("--registry", required=True)
     resolve.add_argument("--app", required=True)
     resolve.add_argument("--github-output", required=True)
+    enable = commands.add_parser("enable-revenuecat")
+    enable.add_argument("--project", required=True)
+    enable.add_argument("--preset", required=True)
+    enable.add_argument("--package", required=True)
     for cmd in ("version", "configure"):
         sub = commands.add_parser(cmd)
         sub.add_argument("--project", required=True)
@@ -177,6 +201,8 @@ def main():
     args = parser.parse_args()
     if args.command == "resolve-app":
         write_outputs(args.github_output, registered_app(args.registry, args.app))
+    elif args.command == "enable-revenuecat":
+        enable_revenuecat(args.project, args.preset, args.package)
     elif args.command == "version":
         _, _, section = read_preset(args.project, args.preset, args.package, args.billing)
         local = int(section.get("version/code", "1"))

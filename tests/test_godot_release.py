@@ -57,6 +57,47 @@ class GodotReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.registered_app(registry, "../other")
 
+    def test_flowforge_registry_and_installed_plugin(self):
+        registry = ROOT / "godot/apps.json"
+        entry = release.registered_app(registry, "flowforge")
+        self.assertEqual(entry["repository"], "Persie0/flowforge")
+        self.assertEqual(entry["package"], "com.flowforge.game")
+        self.assertEqual(entry["preset"], "Android AAB (Google Play)")
+        self.assertEqual(entry["billing"], "true")
+        self.assertEqual(entry["signing"], "shared-kotlin")
+        self.assertEqual(entry["install_revenuecat"], "true")
+        self.assertEqual(release.registered_app(registry, "trafficalchemist")["install_revenuecat"], "false")
+        preset = PRESET.replace(PACKAGE, entry["package"]).replace('name="Android"', 'name="Android AAB (Google Play)"').replace("revenue_cat/enable_revenue_cat=true\n", "")
+        file = self.root / "export_presets.cfg"
+        file.write_text(preset)
+        plugin = self.root / "addons/godotx_revenue_cat/plugin.cfg"
+        with self.assertRaisesRegex(ValueError, "editor plugin"):
+            release.enable_revenuecat(self.root, entry["preset"], entry["package"])
+        self.assertEqual(file.read_text(), preset)
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text("[plugin]\n")
+        aar = self.root / "android/revenue_cat/revenue_cat.release.aar"
+        aar.unlink()
+        with self.assertRaisesRegex(ValueError, "release AAR"):
+            release.enable_revenuecat(self.root, entry["preset"], entry["package"])
+        self.assertEqual(file.read_text(), preset)
+        aar.write_bytes(b"fixture")
+        release.enable_revenuecat(self.root, entry["preset"], entry["package"])
+        _, cfg, section = release.read_preset(self.root, entry["preset"], entry["package"], True)
+        self.assertEqual(section["revenue_cat/enable_revenue_cat"], "true")
+        self.assertEqual(cfg["preset.1.options"]["version/code"], "9")
+        release.configure(self.root, entry["preset"], entry["package"], 2, "validation", False, True)
+        _, _, section = release.read_preset(self.root, entry["preset"], entry["package"], True)
+        self.assertEqual(section["gradle_build/export_format"], "1")
+        self.assertEqual(section["package/signed"], "false")
+
+    def test_install_revenuecat_requires_billing_registration(self):
+        registry = self.root / "apps.json"
+        entry = {"package": PACKAGE, "secret_prefix": "GAME", "billing": False, "install_revenuecat": True}
+        registry.write_text(json.dumps({"game": entry}))
+        with self.assertRaisesRegex(ValueError, "registered billing"):
+            release.registered_app(registry, "game")
+
     def test_dedicated_signing_default_and_invalid_profile(self):
         registry = self.root / "apps.json"
         entry = {"package": PACKAGE, "secret_prefix": "GAME"}
@@ -158,6 +199,10 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertIn("bundletool", text)
         self.assertIn("$PROJECT_ROOT/config/revenuecat.cfg", text)
         self.assertNotIn("_REVENUECAT_ANDROID_KEY", text)
+        self.assertIn("steps.target.outputs.install_revenuecat == 'true'", text)
+        self.assertLess(text.index("Install pinned repository RevenueCat plugin"), text.index("Resolve release version"))
+        self.assertLess(text.index("enable-revenuecat"), text.index("Import assets and run headless game checks"))
+        self.assertIn("run_flowforge_check gameplay_tests.gd", text)
         self.assertNotIn("production", text)
 
 

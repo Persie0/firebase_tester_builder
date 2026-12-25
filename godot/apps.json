@@ -6,5 +6,14 @@
     "secret_prefix": "TRAFFICALCHEMIST",
     "billing": true,
     "signing": "shared-kotlin"
+  },
+  "flowforge": {
+    "package": "com.flowforge.game",
+    "preset": "Android AAB (Google Play)",
+    "project_dir": ".",
+    "secret_prefix": "FLOWFORGE",
+    "billing": true,
+    "signing": "shared-kotlin",
+    "install_revenuecat": true
   }
 }
