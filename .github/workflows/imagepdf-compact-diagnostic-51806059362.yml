@@ -1,4 +1,4 @@
-name: ImagePdfScaler targeted regression check
+name: ImagePdfScaler complete regression check
 on:
   push:
     branches:
@@ -10,19 +10,19 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
           repository: Persie0/ImagePdfScaler
           token: ${{ secrets.GH_TOKEN }}
-          ref: 747169d8e8600b2cb07f56d06904f47bb1e01c64
+          ref: e8ec2249024974294375b17900634453dd359ce2
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Static analysis and focused regressions (aggregate only)
+      - name: Complete release test suite (aggregate only)
         shell: bash
         run: |
           set -euo pipefail
@@ -39,49 +39,38 @@ jobs:
             echo "Static analysis: FAIL"
             result=1
           fi
-          python3 - <<'PY'
+          test_result=0
+          flutter test >"$log_file" 2>&1 || test_result=$?
+          python3 - "$log_file" "$test_result" <<'PY'
           from pathlib import Path
-          p = Path("test/editor_page_logic_test.dart")
-          whole = p.read_text()
-          a = whole.index("  testWidgets('compact app bar keeps the paper picker")
-          b = whole.index("  testWidgets(", a + 5)
-          s = whole[a:b]
-          target = "    expect(tester.getRect(customPaper).right, lessThanOrEqualTo(320));\n    expect(tester.takeException(), isNull);"
-          replacement = """    final customBounds = tester.getRect(customPaper);
-              final pickerBounds = tester.getRect(find.byType(PaperSizePicker));
-              final exception = tester.takeException();
-              print(customBounds.right <= 320 ? 'CUSTOM_BOUNDS_OK' : 'CUSTOM_BOUNDS_FAIL');
-              print(pickerBounds.right <= 320 ? 'SHEET_BOUNDS_OK' : 'SHEET_BOUNDS_FAIL');
-              print(exception == null ? 'PICKER_EXCEPTION_NONE' :
-                  exception.toString().contains('RenderFlex overflowed') ? 'PICKER_EXCEPTION_OVERFLOW' : 'PICKER_EXCEPTION_OTHER');
-              expect(customBounds.right, lessThanOrEqualTo(320));
-              expect(exception, isNull);
-          """
-          assert s.count(target) == 1
-          p.write_text(whole[:a] + s.replace(target, replacement) + whole[b:])
-          PY
-          if flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1; then
-            echo "Compact layout regression: PASS"
-          else
-            echo "Compact layout regression: FAIL"
-            result=1
-          fi
-          python3 - "$log_file" <<'PY'
-          from pathlib import Path
-          import sys
+          import re, sys
           s = Path(sys.argv[1]).read_text(errors="replace")
-          for name, states in (
-              ("CUSTOM_BOUNDS", ("OK", "FAIL")),
-              ("SHEET_BOUNDS", ("OK", "FAIL")),
-              ("PICKER_EXCEPTION", ("NONE", "OVERFLOW", "OTHER")),
-          ):
-              outcome = next((state for state in states if name+"_"+state in s), "not reached")
-              print(f"Compact {name}: {outcome}")
+          print(f"Complete Flutter suite: {'PASS' if sys.argv[2] == '0' else 'FAIL'}")
+          summary = re.findall(r"(\d+) tests passed,\s*(\d+) failed", s)
+          if summary:
+              passed, failed = summary[-1]
+              print(f"Tests passed: {passed}; failed: {failed}")
+          else:
+              passed = len(re.findall(r"^✅ ", s, re.M))
+              failed = len(re.findall(r"^##\[group\]❌ ", s, re.M))
+              print(f"Observed pass results: {passed}; failure groups: {failed}")
+          failures = re.findall(r"^##\[group\]❌[^\n]*\n(.*?)^##\[endgroup\]", s, re.M | re.S)
+          checks = {
+              "layout overflow": "RenderFlex overflowed",
+              "pending timers": "Timer is still pending",
+              "fixture wait timeout": "Condition did not become true",
+              "test timeout": "TimeoutException",
+              "unhandled exception": "Unhandled exception",
+              "assertion": "TestFailure",
+              "file access": "FileSystemException",
+              "unexpected error handler": "FlutterError.onError",
+              "framework exception": "EXCEPTION CAUGHT",
+          }
+          for label, marker in checks.items():
+              count = sum(marker.lower() in failure.lower() for failure in failures)
+              if count:
+                  print(f"Failure category {label}: {count}")
+          print(f"Unclassified groups: {sum(not any(marker.lower() in f.lower() for marker in checks.values()) for f in failures)}")
           PY
-          if flutter test test/editor_page_logic_test.dart --plain-name 'billing-enabled release exposes subscription menu entries' --reporter expanded >"$log_file" 2>&1; then
-            echo "Subscription menu regression: PASS"
-          else
-            echo "Subscription menu regression: FAIL"
-            result=1
-          fi
+          if [[ "$test_result" != 0 ]]; then result=1; fi
           exit "$result"
