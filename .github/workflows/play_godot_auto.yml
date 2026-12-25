@@ -1,0 +1,269 @@
+name: Godot Play Store Automation
+run-name: Deploy Godot ${{ inputs.app }}${{ inputs.branch != '' && format(' ({0})', inputs.branch) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'Godot app repository (registered in godot/apps.json)'
+        type: string
+        required: true
+        default: trafficalchemist
+      branch:
+        description: 'Branch/tag/SHA to build; empty uses default branch'
+        type: string
+        required: false
+        default: ''
+      publish_to_play:
+        description: 'Upload signed AAB to Google Play; otherwise build artifact only'
+        type: boolean
+        default: false
+      play_track:
+        description: 'Google Play testing target'
+        type: choice
+        options: [internal, internalsharing]
+        default: internal
+      version_code:
+        description: 'Optional positive versionCode, normally chosen automatically'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+concurrency:
+  group: godot-play-release-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout release builder
+        uses: actions/checkout@v7.0.1
+        with:
+          path: builder
+          persist-credentials: false
+      - name: Resolve registered app
+        id: target
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          python3 builder/.github/scripts/godot_release.py resolve-app \
+            --registry builder/godot/apps.json --app "$APP" --github-output "$GITHUB_OUTPUT"
+      - name: Checkout selected Godot project
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ steps.target.outputs.repository }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN || github.token }}
+          ref: ${{ inputs.branch }}
+          path: game
+          persist-credentials: false
+      - name: Set build paths
+        env:
+          PROJECT_DIR: ${{ steps.target.outputs.project_dir }}
+          PACKAGE_NAME: ${{ steps.target.outputs.package }}
+          PRESET: ${{ steps.target.outputs.preset }}
+          BILLING: ${{ steps.target.outputs.billing }}
+          APP: ${{ inputs.app }}
+        run: |
+          set -euo pipefail
+          project=$(realpath "game/$PROJECT_DIR")
+          case "$project/" in "$GITHUB_WORKSPACE/game/"*) ;; *) exit 1 ;; esac
+          test -s "$project/project.godot" && test -s "$project/export_presets.cfg"
+          {
+            echo "PROJECT_ROOT=$project"
+            echo "PACKAGE_NAME=$PACKAGE_NAME"
+            echo "PRESET=$PRESET"
+            echo "BILLING=$BILLING"
+            echo "APP=$APP"
+            echo "AAB_PATH=$RUNNER_TEMP/godot-output/$APP.aab"
+            echo "XDG_DATA_HOME=$HOME/.cache/godot-release/4.7.2/data"
+            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/godot-config"
+          } >> "$GITHUB_ENV"
+          echo "Source commit: $(git -C game rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Godot 4.7.2 export template requires Java 17 and Android 36.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare upload signing identity
+        env:
+          UPLOAD_KEYSTORE: ${{ secrets[format('{0}_UPLOAD_KEYSTORE_BASE64', steps.target.outputs.secret_prefix)] }}
+          SIGNING_ALIAS: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
+          SIGNING_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$UPLOAD_KEYSTORE" && -z "$SIGNING_ALIAS" && -z "$SIGNING_PASSWORD" ]]; then
+            if [[ "$PUBLISH" == true ]]; then
+              echo '::error::Configure the registered app upload keystore, alias and password secrets before publishing.'
+              exit 1
+            fi
+            echo 'SIGNING_ENABLED=false' >> "$GITHUB_ENV"
+            echo '::notice::No upload identity configured. Building an unsigned validation AAB (not for Play upload).'
+            exit 0
+          fi
+          test -n "$UPLOAD_KEYSTORE" && test -n "$SIGNING_ALIAS" && test -n "$SIGNING_PASSWORD" || {
+            echo '::error::Incomplete upload signing identity.'; exit 1;
+          }
+          umask 077
+          key="$RUNNER_TEMP/godot-upload.keystore"
+          printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$key"
+          keytool -list -keystore "$key" -alias "$SIGNING_ALIAS" -storepass:env SIGNING_PASSWORD >/dev/null
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$key" >> "$GITHUB_ENV"
+          echo 'SIGNING_ENABLED=true' >> "$GITHUB_ENV"
+
+      - name: Install shared Play API helper
+        if: inputs.publish_to_play
+        run: python3 -m pip install --quiet google-auth requests google-api-python-client==2.204.1
+      - name: Resolve release version
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ inputs.publish_to_play && secrets.SERVICE_ACCOUNT_JSON || '' }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+          OVERRIDE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          if [[ "$BILLING" == true ]]; then args+=(--billing); fi
+          python3 builder/.github/scripts/godot_release.py version \
+            --project "$PROJECT_ROOT" --preset "$PRESET" --package "$PACKAGE_NAME" \
+            --override "$OVERRIDE" --github-env "$GITHUB_ENV" "${args[@]}"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
+      - name: Install matching Godot Android toolchain
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'ndk;29.0.14206865' 'cmake;3.10.2.4988404'
+
+      - name: Cache pinned Godot editor and Android export templates
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cache/godot-release/4.7.2/bin
+            ~/.cache/godot-release/4.7.2/data/godot/export_templates/4.7.2.stable
+          key: godot-4.7.2-stable-android-linux-x64-v1-f298490b
+      - name: Install pinned Godot editor and Android export templates
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          bin="$HOME/.cache/godot-release/4.7.2/bin"
+          templates="$XDG_DATA_HOME/godot/export_templates/4.7.2.stable"
+          mkdir -p "$bin" "$templates"
+          if [[ ! -x "$bin/godot" ]]; then
+            curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
+            echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $RUNNER_TEMP/godot.zip" | sha256sum --check
+            unzip -j -o "$RUNNER_TEMP/godot.zip" Godot_v4.7.2-stable_linux.x86_64 -d "$bin"
+            mv "$bin/Godot_v4.7.2-stable_linux.x86_64" "$bin/godot"
+            chmod +x "$bin/godot"
+            rm "$RUNNER_TEMP/godot.zip"
+          fi
+          if [[ ! -s "$templates/android_source.zip" || ! -s "$templates/android_release.apk" || ! -s "$templates/android_debug.apk" || ! -s "$templates/version.txt" ]]; then
+            curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+            echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  $RUNNER_TEMP/templates.tpz" | sha256sum --check
+            unzip -j -o "$RUNNER_TEMP/templates.tpz" 'templates/android_source.zip' 'templates/android_release.apk' 'templates/android_debug.apk' 'templates/version.txt' -d "$templates"
+            rm "$RUNNER_TEMP/templates.tpz"
+          fi
+          "$bin/godot" --version | grep -E '^4\.7\.2\.stable'
+          echo "$bin" >> "$GITHUB_PATH"
+          mkdir -p "$XDG_CONFIG_HOME/godot"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ['XDG_CONFIG_HOME']) / 'godot/editor_settings-4.7.tres'
+          path.write_text('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'              + 'export/android/java_sdk_path = ' + json.dumps(os.environ['JAVA_HOME']) + '\n'              + 'export/android/android_sdk_path = ' + json.dumps(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME']) + '\n', encoding='utf-8')
+          PY
+
+      - name: Configure public RevenueCat SDK key (optional)
+        if: steps.target.outputs.billing == 'true'
+        env:
+          RC_KEY: ${{ secrets[format('{0}_REVENUECAT_ANDROID_KEY', steps.target.outputs.secret_prefix)] }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RC_KEY" ]]; then
+            echo '::notice::RevenueCat public SDK key not configured; billing permission is still included, but live purchases will be unavailable.'
+            exit 0
+          fi
+          [[ "$RC_KEY" =~ ^goog_[A-Za-z0-9_-]+$ ]] || { echo '::error::Invalid RevenueCat public Android SDK key'; exit 1; }
+          mkdir -p "$PROJECT_ROOT/config"
+          printf '[revenuecat]\nandroid_key="%s"\n' "$RC_KEY" > "$PROJECT_ROOT/config/revenuecat.cfg"
+
+      - name: Import assets and run headless game checks
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path "$PROJECT_ROOT" --import --quit 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
+          if grep -Eq '(^|[[:space:]])(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/godot-import.log"; then
+            echo '::error::Godot asset import reported errors'; exit 1
+          fi
+          if [[ -f "$PROJECT_ROOT/tests/run_checks.py" ]]; then
+            (cd "$PROJECT_ROOT" && python3 tests/run_checks.py)
+          else
+            echo '::notice::No project-specific headless test runner configured.'
+          fi
+
+      - name: Export release Android App Bundle
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$BILLING" == true ]]; then args+=(--billing); fi
+          if [[ "$SIGNING_ENABLED" == true ]]; then args+=(--signed); fi
+          python3 builder/.github/scripts/godot_release.py configure \
+            --project "$PROJECT_ROOT" --preset "$PRESET" --package "$PACKAGE_NAME" \
+            --code "$BUILD_NUMBER" --name "$BUILD_NAME" "${args[@]}"
+          mkdir -p "$(dirname "$AAB_PATH")"
+          install=()
+          if [[ ! -d "$PROJECT_ROOT/android/build" ]]; then install+=(--install-android-build-template); fi
+          godot --headless --path "$PROJECT_ROOT" "${install[@]}" --export-release "$PRESET" "$AAB_PATH"
+          test -s "$AAB_PATH"
+
+      - name: Verify AAB using pinned bundletool
+        env:
+          SIGNING_ALIAS: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
+          SIGNING_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/bundletool.jar"
+          curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$jar"
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $jar" | sha256sum --check
+          java -jar "$jar" validate --bundle="$AAB_PATH"
+          java -jar "$jar" dump manifest --bundle="$AAB_PATH" > "$RUNNER_TEMP/godot-manifest.xml"
+          args=()
+          if [[ "$BILLING" == true ]]; then args+=(--billing); fi
+          python3 builder/.github/scripts/godot_release.py verify \
+            --bundle "$AAB_PATH" --manifest "$RUNNER_TEMP/godot-manifest.xml" \
+            --package "$PACKAGE_NAME" --code "$BUILD_NUMBER" --name "$BUILD_NAME" "${args[@]}"
+          if [[ "$SIGNING_ENABLED" == true ]]; then
+            jarsigner -verify "$AAB_PATH" > "$RUNNER_TEMP/signature-check.txt"
+            grep -q 'jar verified\.' "$RUNNER_TEMP/signature-check.txt"
+            expected=$(keytool -exportcert -alias "$SIGNING_ALIAS" -keystore "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" -storepass:env SIGNING_PASSWORD | sha256sum | cut -d' ' -f1)
+            actual=$(keytool -printcert -jarfile "$AAB_PATH" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
+            test "$actual" = "$expected" || { echo '::error::AAB signer does not match configured upload key.'; exit 1; }
+            echo 'AAB upload certificate verified.'
+          fi
+          echo "Bundle: $PACKAGE_NAME ($BUILD_NUMBER), signed=$SIGNING_ENABLED" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: godot-${{ inputs.app }}-${{ env.BUILD_NUMBER }}-${{ env.SIGNING_ENABLED == 'true' && 'signed' || 'UNSIGNED-validation-only' }}
+          path: ${{ env.AAB_PATH }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish signed bundle to Play
+        if: inputs.publish_to_play && env.SIGNING_ENABLED == 'true'
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ inputs.play_track }}
+        run: |
+          python3 builder/.github/scripts/publish_play.py \
+            --package "$PACKAGE_NAME" --bundle "$AAB_PATH" --track "$PLAY_TRACK"
+      - name: Remove temporary upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/godot-upload.keystore"
