@@ -92,6 +92,14 @@ jobs:
       - name: Install shared Play API helper
         if: inputs.publish_to_play
         run: python3 -m pip install --quiet google-auth requests google-api-python-client==2.204.1
+      - name: Install pinned repository RevenueCat plugin
+        if: steps.target.outputs.install_revenuecat == 'true'
+        run: |
+          set -euo pipefail
+          test -f "$PROJECT_ROOT/tools/install-revenuecat.sh"
+          bash "$PROJECT_ROOT/tools/install-revenuecat.sh"
+          python3 builder/.github/scripts/godot_release.py enable-revenuecat \
+            --project "$PROJECT_ROOT" --preset "$PRESET" --package "$PACKAGE_NAME"
       - name: Resolve release version
         env:
           SERVICE_ACCOUNT_JSON: ${{ inputs.publish_to_play && secrets.SERVICE_ACCOUNT_JSON || '' }}
@@ -173,6 +181,23 @@ jobs:
           fi
           if [[ -f "$PROJECT_ROOT/tests/run_checks.py" ]]; then
             (cd "$PROJECT_ROOT" && python3 tests/run_checks.py)
+          elif [[ "$APP" == flowforge ]]; then
+            # The game's public validation workflow uses these same three suites.
+            # Isolate test saves from each other and from the export environment.
+            run_flowforge_check() {
+              local script="$1" marker="$2" data log
+              shift 2
+              data=$(mktemp -d "$RUNNER_TEMP/flowforge-test.XXXXXX")
+              log="$RUNNER_TEMP/${script%.gd}.log"
+              XDG_DATA_HOME="$data" timeout 180s godot --headless --path "$PROJECT_ROOT" \
+                --script "res://tests/$script" "$@" 2>&1 | tee "$log"
+              grep -Fq "$marker" "$log"
+              if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$log"; then exit 1; fi
+              rm -rf "$data"
+            }
+            run_flowforge_check level_tests.gd 'generated levels validated' --quit-after 500
+            run_flowforge_check gameplay_tests.gd 'gameplay interactions and 60 level completions validated'
+            run_flowforge_check economy_tests.gd 'fail-closed IAP tests validated'
           else
             echo '::notice::No project-specific headless test runner configured.'
           fi
