@@ -17,7 +17,7 @@ on:
       publish_to_play:
         description: 'Upload signed AAB to Google Play; otherwise build artifact only'
         type: boolean
-        default: false
+        default: true
       play_track:
         description: 'Google Play testing target'
         type: choice
