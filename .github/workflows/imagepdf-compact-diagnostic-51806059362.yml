@@ -1,4 +1,4 @@
-name: ImagePdfScaler complete regression check
+name: ImagePdfScaler remaining regression classification
 on:
   push:
     branches:
@@ -22,7 +22,7 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Complete release test suite (aggregate only)
+      - name: Remaining regression classification (aggregate only)
         shell: bash
         run: |
           set -euo pipefail
@@ -33,31 +33,28 @@ jobs:
             exit 1
           fi
           result=0
-          if flutter analyze >"$log_file" 2>&1; then
-            echo "Static analysis: PASS"
-          else
-            echo "Static analysis: FAIL"
-            result=1
-          fi
-          test_result=0
-          flutter test >"$log_file" 2>&1 || test_result=$?
-          python3 - "$log_file" "$test_result" <<'PY'
+          flutter test test/editor_page_logic_test.dart --name 'compact app bar keeps the paper picker and output actions reachable|billing-enabled release exposes subscription menu entries' --reporter expanded >"$log_file" 2>&1 || result=$?
+          python3 - "$log_file" "$result" <<'PY'
           from pathlib import Path
           import re, sys
           s = Path(sys.argv[1]).read_text(errors="replace")
-          print(f"Complete Flutter suite: {'PASS' if sys.argv[2] == '0' else 'FAIL'}")
+          s = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", s).replace("\r", "\n")
+          print(f"Focused check: {'PASS' if sys.argv[2] == '0' else 'FAIL'}")
           summary = re.findall(r"(\d+) tests passed,\s*(\d+) failed", s)
           if summary:
-              passed, failed = summary[-1]
-              print(f"Tests passed: {passed}; failed: {failed}")
-          else:
-              passed = len(re.findall(r"^✅ ", s, re.M))
-              failed = len(re.findall(r"^##\[group\]❌ ", s, re.M))
-              print(f"Observed pass results: {passed}; failure groups: {failed}")
-          failures = re.findall(r"^##\[group\]❌[^\n]*\n(.*?)^##\[endgroup\]", s, re.M | re.S)
+              print(f"Focused pass/fail counts: {summary[-1][0]}/{summary[-1][1]}")
+          fails = [line for line in s.splitlines() if any(mark in line for mark in ("❌", "[E]", "(failed)"))]
+          for label, marker in (
+              ("compact", "compact app bar keeps the paper picker"),
+              ("subscription", "billing-enabled release exposes"),
+          ):
+              print(f"Failure in {label}: {'yes' if any(marker in line for line in fails) else 'no explicit marker'}")
+          groups = re.findall(r"##\[group\][^\n]*❌[^\n]*\n(.*?)##\[endgroup\]", s, re.S)
+          diagnostic = "\n".join(groups) if groups else s
           checks = {
               "layout overflow": "RenderFlex overflowed",
               "pending timers": "Timer is still pending",
+              "pending timer plural": "Pending timers",
               "fixture wait timeout": "Condition did not become true",
               "test timeout": "TimeoutException",
               "unhandled exception": "Unhandled exception",
@@ -65,12 +62,38 @@ jobs:
               "file access": "FileSystemException",
               "unexpected error handler": "FlutterError.onError",
               "framework exception": "EXCEPTION CAUGHT",
+              "expected mismatch": "Expected:",
+              "missing widget": "no matching candidates",
+              "test teardown": "tearDown",
+              "binding invariant": "_verifyInvariants",
+              "pump settle timeout": "pumpAndSettle timed out",
+              "no tests selected": "No tests ran",
+              "compilation error": "Compilation failed",
           }
           for label, marker in checks.items():
-              count = sum(marker.lower() in failure.lower() for failure in failures)
-              if count:
-                  print(f"Failure category {label}: {count}")
-          print(f"Unclassified groups: {sum(not any(marker.lower() in f.lower() for marker in checks.values()) for f in failures)}")
+              if marker.lower() in diagnostic.lower():
+                  print(f"Failure category: {label}")
+          # Identify fixed test checkpoint groups by matching the failure line
+          # locally. Never print the line, number, path or raw assertion.
+          test_source = Path("test/editor_page_logic_test.dart").read_text().splitlines()
+          indices = {int(x) for x in re.findall(r"editor_page_logic_test\.dart(?::| line )(\d+)", diagnostic)}
+          points = set()
+          for line in indices:
+              if not 1 <= line <= len(test_source):
+                  continue
+              t = test_source[line-1]
+              if "customPaper.hitTestable" in t: points.add("custom action hit-test")
+              elif "getRect(customPaper)" in t: points.add("custom action bounds")
+              elif "getRect(" in t: points.add("toolbar bounds")
+              elif "tester.takeException" in t: points.add("unexpected widget exception")
+              elif "find.byType(PaperSizePicker)" in t: points.add("picker route state")
+              elif "find.text('Subscription')" in t: points.add("subscription header")
+              elif "find.text('Manage subscription')" in t: points.add("subscription action")
+              elif "find.text('Print calibration sheet')" in t: points.add("calibration action")
+              elif "await _pumpEditor" in t or "_chooseCountry" in t: points.add("editor fixture setup")
+              elif "await tester" in t: points.add("widget interaction")
+              elif "fail(" in t: points.add("fixture wait")
+              elif "root.delete" in t or "tearDown" in t: points.add("fixture cleanup")
+          print("Failure checkpoints: " + (", ".join(sorted(points)) if points else "not identified"))
           PY
-          if [[ "$test_result" != 0 ]]; then result=1; fi
           exit "$result"
