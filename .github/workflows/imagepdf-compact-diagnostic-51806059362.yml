@@ -1,4 +1,4 @@
-name: ImagePdfScaler compact-layout diagnostic (one-off)
+name: ImagePdfScaler targeted regression check
 on:
   push:
     branches:
@@ -16,13 +16,13 @@ jobs:
         with:
           repository: Persie0/ImagePdfScaler
           token: ${{ secrets.GH_TOKEN }}
-          ref: 070653cc5ab007171a574897d0f22bf8e2cec59e
+          ref: 4f25bcfb5d9f972c530427a725aa6b15667d7604
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Run isolated layout probe (aggregate results only)
+      - name: Static analysis and focused regressions (aggregate only)
         shell: bash
         run: |
           set -euo pipefail
@@ -32,55 +32,23 @@ jobs:
             echo "Dependency resolution failed."
             exit 1
           fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("test/editor_page_logic_test.dart")
-          whole = p.read_text()
-          offset = whole.index("  testWidgets('compact app bar keeps the paper picker")
-          limit = whole.index("  testWidgets(", offset + 5)
-          s = whole[offset:limit]
-          start = "    await tester.binding.setSurfaceSize(const Size(320, 700));\n    await tester.pump();"
-          end = "    expect(find.byType(PaperSizePicker), findsOneWidget);\n    expect(tester.takeException(), isNull);"
-          if s.count(start) != 1 or s.count(end) != 1:
-              raise SystemExit("Diagnostic anchors not unique")
-          s = s.replace(start, """    final originalOnError = FlutterError.onError!;
-              FlutterError.onError = (details) {
-                FlutterError.dumpErrorToConsole(details, forceReport: true);
-                originalOnError(details);
-              };
-          """ + start + """
-              final resizeError = tester.takeException();
-              print(resizeError == null ? 'PROBE_RESIZE_OK' : 'PROBE_RESIZE_FAIL');
-          """)
-          s = s.replace(end, """    expect(find.byType(PaperSizePicker), findsOneWidget);
-              FlutterError.onError = originalOnError;
-              final pickerError = tester.takeException();
-              print(pickerError == null ? 'PROBE_PICKER_OK' : 'PROBE_PICKER_FAIL');
-              expect(resizeError, isNull);
-              expect(pickerError, isNull);
-          """)
-          p.write_text("import 'package:flutter/foundation.dart' show FlutterError;\n" + whole[:offset] + s + whole[limit:])
-          PY
           result=0
-          flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1 || result=$?
-          python3 - "$log_file" <<'PY'
-          import re, sys
-          from pathlib import Path
-          s = Path(sys.argv[1]).read_text(errors="replace")
-          for stage in ("RESIZE", "PICKER"):
-              marker = re.search(r"PROBE_" + stage + r"_(OK|FAIL)", s)
-              print(f"Compact {stage.lower()} probe: {marker.group(1) if marker else 'not reached'}")
-          # Report fixed categories, never raw diagnostic text, paths or stack traces.
-          overflow = re.findall(r"The relevant error-causing widget was:\s*([^\n]+)", s)
-          categories = {
-              "editor shell": "editor_page.dart",
-              "editor toolbar": "default_editor_toolbar.dart",
-              "paper picker": "paper_size_picker.dart",
-              "horizontal scrolling": "edge_aware_horizontal_scroll.dart",
-          }
-          for label, marker in categories.items():
-              print(f"Overflow in {label}: {sum(marker in x for x in overflow)}")
-          print(f"Other overflow categories: {sum(not any(marker in x for marker in categories.values()) for x in overflow)}")
-          print(f"Total layout overflow diagnostics: {len(overflow)}")
-          PY
+          if flutter analyze >"$log_file" 2>&1; then
+            echo "Static analysis: PASS"
+          else
+            echo "Static analysis: FAIL"
+            result=1
+          fi
+          if flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1; then
+            echo "Compact layout regression: PASS"
+          else
+            echo "Compact layout regression: FAIL"
+            result=1
+          fi
+          if flutter test test/editor_page_logic_test.dart --plain-name 'billing-enabled release exposes subscription menu entries' --reporter expanded >"$log_file" 2>&1; then
+            echo "Subscription menu regression: PASS"
+          else
+            echo "Subscription menu regression: FAIL"
+            result=1
+          fi
           exit "$result"
