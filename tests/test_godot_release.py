@@ -61,7 +61,7 @@ class GodotReleaseTests(unittest.TestCase):
         registry = ROOT / "godot/apps.json"
         entry = release.registered_app(registry, "flowforge")
         self.assertEqual(entry["repository"], "Persie0/flowforge")
-        self.assertEqual(entry["package"], "com.flowforge.game")
+        self.assertEqual(entry["package"], "at.persie0.gridveer")
         self.assertEqual(entry["preset"], "Android AAB (Google Play)")
         self.assertEqual(entry["billing"], "true")
         self.assertEqual(entry["signing"], "shared-kotlin")

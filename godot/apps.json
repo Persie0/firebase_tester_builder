@@ -8,7 +8,7 @@
     "signing": "shared-kotlin"
   },
   "flowforge": {
-    "package": "com.flowforge.game",
+    "package": "at.persie0.gridveer",
     "preset": "Android AAB (Google Play)",
     "project_dir": ".",
     "secret_prefix": "FLOWFORGE",
