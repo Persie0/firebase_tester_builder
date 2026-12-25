@@ -1,0 +1,84 @@
+name: ImagePdfScaler compact-layout diagnostic (one-off)
+on:
+  push:
+    branches:
+      - ci/imagepdf-compact-diagnostic-51806059362
+    paths:
+      - .github/workflows/imagepdf-compact-diagnostic-51806059362.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Persie0/ImagePdfScaler
+          token: ${{ secrets.GH_TOKEN }}
+          ref: 070653cc5ab007171a574897d0f22bf8e2cec59e
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Run isolated layout probe (aggregate results only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="$(mktemp)"
+          trap 'rm -f "$log_file"' EXIT
+          if ! flutter pub get >"$log_file" 2>&1; then
+            echo "Dependency resolution failed."
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("test/editor_page_logic_test.dart")
+          s = p.read_text()
+          s = "import 'package:flutter/foundation.dart' show FlutterError;\n" + s
+          start = "    await tester.binding.setSurfaceSize(const Size(320, 700));\n    await tester.pump();"
+          end = "    expect(find.byType(PaperSizePicker), findsOneWidget);\n    expect(tester.takeException(), isNull);"
+          if s.count(start) != 1 or s.count(end) != 1:
+              raise SystemExit("Diagnostic anchors not unique")
+          s = s.replace(start, """    final originalOnError = FlutterError.onError!;
+              FlutterError.onError = (details) {
+                FlutterError.dumpErrorToConsole(details, forceReport: true);
+                originalOnError(details);
+              };
+          """ + start + """
+              final resizeError = tester.takeException();
+              print(resizeError == null ? 'PROBE_RESIZE_OK' : 'PROBE_RESIZE_FAIL');
+          """)
+          s = s.replace(end, """    expect(find.byType(PaperSizePicker), findsOneWidget);
+              FlutterError.onError = originalOnError;
+              final pickerError = tester.takeException();
+              print(pickerError == null ? 'PROBE_PICKER_OK' : 'PROBE_PICKER_FAIL');
+              expect(resizeError, isNull);
+              expect(pickerError, isNull);
+          """)
+          p.write_text(s)
+          PY
+          result=0
+          flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1 || result=$?
+          python3 - "$log_file" <<'PY'
+          import re, sys
+          from pathlib import Path
+          s = Path(sys.argv[1]).read_text(errors="replace")
+          for stage in ("RESIZE", "PICKER"):
+              marker = re.search(r"PROBE_" + stage + r"_(OK|FAIL)", s)
+              print(f"Compact {stage.lower()} probe: {marker.group(1) if marker else 'not reached'}")
+          # Report fixed categories, never raw diagnostic text, paths or stack traces.
+          overflow = re.findall(r"The relevant error-causing widget was:\s*([^\n]+)", s)
+          categories = {
+              "editor shell": "editor_page.dart",
+              "editor toolbar": "default_editor_toolbar.dart",
+              "paper picker": "paper_size_picker.dart",
+              "horizontal scrolling": "edge_aware_horizontal_scroll.dart",
+          }
+          for label, marker in categories.items():
+              print(f"Overflow in {label}: {sum(marker in x for x in overflow)}")
+          print(f"Other overflow categories: {sum(not any(marker in x for marker in categories.values()) for x in overflow)}")
+          print(f"Total layout overflow diagnostics: {len(overflow)}")
+          PY
+          exit "$result"
