@@ -5,9 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: 'Godot app repository (registered in godot/apps.json)'
-        type: string
+        description: 'Choose which Godot app to build and deploy'
+        type: choice
         required: true
+        options:
+          - trafficalchemist
+          - flowforge
         default: trafficalchemist
       branch:
         description: 'Branch/tag/SHA to build; empty uses default branch'
