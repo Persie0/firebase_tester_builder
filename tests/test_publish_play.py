@@ -4,6 +4,8 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
@@ -99,6 +101,59 @@ class PublishPlayTests(unittest.TestCase):
     def test_play_transport_allows_slow_bundle_processing(self):
         client = publisher.build_service(AnonymousCredentials())
         self.assertEqual(client._http.http.timeout, 300)
+        self.assertNotIn(308, client._http.http.redirect_codes)
+        self.assertIn(302, client._http.http.redirect_codes)
+
+    def test_real_transport_handles_308_without_location(self):
+        # Exercise the real httplib2 redirect logic, not a mock of its
+        # request() method: a normal non-final upload has no Location header.
+        received = []
+
+        class UploadHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(200)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/session")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_PUT(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                received.append((self.headers["Content-Range"], data))
+                if len(received) == 1:
+                    self.send_response(308)
+                    self.send_header("Range", "bytes=0-2")
+                    body = b""
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    body = b'{"versionCode": 12}'
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), UploadHandler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = publisher.build_service(AnonymousCredentials())
+                media = publisher.MediaFileUpload(
+                    str(self.bundle), resumable=True, mimetype="application/octet-stream",
+                    chunksize=3,
+                )
+                request = client.edits().bundles().upload(packageName="com.example",
+                                                          editId="test-edit", media_body=media)
+                request.uri = f"http://127.0.0.1:{server.server_port}/upload"
+                # Bypass any environment proxy for this loopback-only test.
+                request.http.http.proxy_info = None
+                self.assertEqual(publisher.upload(request), {"versionCode": 12})
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(received, [("bytes 0-2/6", b"bun"), ("bytes 3-5/6", b"dle")])
 
     def test_interrupted_final_chunk_queries_same_session_without_reupload(self):
         client = publisher.build_service(AnonymousCredentials())

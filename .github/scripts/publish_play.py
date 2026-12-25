@@ -27,7 +27,11 @@ TRANSIENT_UPLOAD_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 def build_service(credentials):
-    http = AuthorizedHttp(credentials, http=httplib2.Http(timeout=PLAY_HTTP_TIMEOUT_SECONDS))
+    transport = httplib2.Http(timeout=PLAY_HTTP_TIMEOUT_SECONDS)
+    # Google APIs use HTTP 308 for resumable-upload progress, not redirects.
+    # Match googleapiclient.http.build_http() when supplying a custom transport.
+    transport.redirect_codes = transport.redirect_codes - {308}
+    http = AuthorizedHttp(credentials, http=transport)
     return build("androidpublisher", "v3", http=http, cache_discovery=False)
 
 
