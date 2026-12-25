@@ -53,8 +53,19 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertEqual(entry["package"], PACKAGE)
         self.assertEqual(entry["repository"], "Persie0/trafficalchemist")
         self.assertEqual(entry["billing"], "true")
+        self.assertEqual(entry["signing"], "shared-kotlin")
         with self.assertRaises(ValueError):
             release.registered_app(registry, "../other")
+
+    def test_dedicated_signing_default_and_invalid_profile(self):
+        registry = self.root / "apps.json"
+        entry = {"package": PACKAGE, "secret_prefix": "GAME"}
+        registry.write_text(json.dumps({"game": entry}))
+        self.assertEqual(release.registered_app(registry, "game")["signing"], "dedicated")
+        entry["signing"] = "unknown"
+        registry.write_text(json.dumps({"game": entry}))
+        with self.assertRaises(ValueError):
+            release.registered_app(registry, "game")
 
     def test_project_path_traversal_rejected(self):
         registry = self.root / "apps.json"
@@ -136,9 +147,17 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertIn("godot/apps.json", text)
         self.assertIn("publish_play.py", text)
         self.assertIn("--install-android-build-template", text)
-        self.assertIn("GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD", text)
+        self.assertIn("Persie0/Audiobooster", text)
+        self.assertIn("secrets.STORE_PASSWORD", text)
+        self.assertIn("secrets.KEY_PASSWORD", text)
+        self.assertIn("-storepass:env SIGNING_STORE_PASSWORD -keypass:env SIGNING_KEY_PASSWORD", text)
+        self.assertIn("test \"$actual\" = \"$expected\"", text)
+        self.assertNotIn("args+=(--signed)", text)
+        self.assertLess(text.index("Export unsigned release"), text.index("Checkout shared Kotlin signing identity"))
         self.assertIn("if: inputs.publish_to_play && env.SIGNING_ENABLED == 'true'", text)
         self.assertIn("bundletool", text)
+        self.assertIn("$PROJECT_ROOT/config/revenuecat.cfg", text)
+        self.assertNotIn("_REVENUECAT_ANDROID_KEY", text)
         self.assertNotIn("production", text)
 
 

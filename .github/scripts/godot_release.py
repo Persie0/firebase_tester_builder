@@ -29,9 +29,12 @@ def registered_app(registry, app):
     preset = entry.get("preset", "Android")
     if not preset or "\n" in preset or "\r" in preset:
         raise ValueError("Invalid preset")
+    signing = entry.get("signing", "dedicated")
+    if signing not in {"shared-kotlin", "dedicated"}:
+        raise ValueError("Invalid upload signing profile")
     return dict(repository="Persie0/" + app, package=entry["package"],
                 preset=preset, project_dir=str(project_dir),
-                secret_prefix=entry["secret_prefix"],
+                secret_prefix=entry["secret_prefix"], signing=signing,
                 billing=str(bool(entry.get("billing", False))).lower())
 
 
