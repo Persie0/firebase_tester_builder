@@ -1,4 +1,4 @@
-name: ImagePdfScaler remaining regression classification
+name: ImagePdfScaler complete regression check
 on:
   push:
     branches:
@@ -16,13 +16,13 @@ jobs:
         with:
           repository: Persie0/ImagePdfScaler
           token: ${{ secrets.GH_TOKEN }}
-          ref: e8ec2249024974294375b17900634453dd359ce2
+          ref: f395583347670918dfd59afeecd150629fdd445b
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Remaining regression classification (aggregate only)
+      - name: Complete release test suite (aggregate only)
         shell: bash
         run: |
           set -euo pipefail
@@ -32,95 +32,45 @@ jobs:
             echo "Dependency resolution failed."
             exit 1
           fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("test/editor_page_logic_test.dart")
-          whole = p.read_text()
-          a = whole.index("  testWidgets('compact app bar keeps the paper picker")
-          b = whole.index("  testWidgets(", a + 5)
-          s = whole[a:b]
-          start = "    await _pumpEditor(tester);"
-          if s.count(start) != 1:
-              raise SystemExit("Diagnostic start mismatch")
-          insert = """    var stage = 'initial';
-              final originalOnError = FlutterError.onError!;
-              FlutterError.onError = (details) {
-                try {
-                  if (details.exceptionAsString().contains('RenderFlex overflowed')) {
-                    final info = details.informationCollector?.call();
-                    final all = [
-                      details.exceptionAsString(),
-                      details.toString(),
-                      if (info != null) ...info.map((node) => node.toStringDeep()),
-                    ].join(' ');
-                    print('OVERFLOW_STAGE_$stage');
-                    const origins = {
-                      'EDITOR': 'editor_page.dart',
-                      'PICKER': 'paper_size_picker.dart',
-                      'DEFAULT_TOOLBAR': 'default_editor_toolbar.dart',
-                      'APPBAR': 'app_bar.dart',
-                      'NAV_TOOLBAR': 'navigation_toolbar.dart',
-                      'DROPDOWN': 'dropdown.dart',
-                      'OUTLINED_BUTTON': 'outlined_button.dart',
-                      'INPUT_DECORATOR': 'input_decorator.dart',
-                      'PAPER_CANVAS': 'paper_canvas.dart',
-                      'SCROLL': 'edge_aware_horizontal_scroll.dart',
-                      'TAB_BAR': 'tabs.dart',
-                      'BUTTON_BAR': 'button_bar.dart',
-                    };
-                    for (final entry in origins.entries) {
-                      if (all.contains(entry.value)) {
-                        print('OVERFLOW_ORIGIN_${entry.key}');
-                      }
-                    }
-                    const ancestors = {
-                      'PAPER_PICKER': 'PaperSizePicker',
-                      'TOOLBAR': 'DefaultEditorToolbar',
-                      'APPBAR': 'AppBar',
-                      'DROPDOWN': 'DropdownButton',
-                      'MODAL': 'BottomSheet',
-                      'BUTTON': 'OutlinedButton',
-                      'CANVAS': 'PaperCanvas',
-                      'PAGE_CHIP': 'ChoiceChip',
-                    };
-                    for (final entry in ancestors.entries) {
-                      if (all.contains(entry.value)) {
-                        print('OVERFLOW_ANCESTOR_${entry.key}');
-                      }
-                    }
-                  }
-                } catch (_) {
-                  print('OVERFLOW_COLLECTOR_FAILED');
-                }
-                originalOnError(details);
-              };
-              try {
-                await _pumpEditor(tester);
-          """
-          s = s.replace(start, insert)
-          s = s.replace("    await tester.binding.setSurfaceSize(const Size(320, 700));", "    stage = 'resize';\n    await tester.binding.setSurfaceSize(const Size(320, 700));")
-          s = s.replace("    await tester.tap(find.byKey(const ValueKey('open-paper-picker')));", "    stage = 'open';\n    await tester.tap(find.byKey(const ValueKey('open-paper-picker')));")
-          s = s.replace("    await tester.binding.handlePopRoute();", "    stage = 'close';\n    await tester.binding.handlePopRoute();")
-          end = s.rindex("  });")
-          s = s[:end] + "    } finally {\n      FlutterError.onError = originalOnError;\n    }\n" + s[end:]
-          p.write_text("import 'package:flutter/foundation.dart' show FlutterError;\n" + whole[:a] + s + whole[b:])
-          PY
           result=0
-          flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1 || result=$?
-          python3 - "$log_file" "$result" <<'PY'
+          if flutter analyze >"$log_file" 2>&1; then
+            echo "Static analysis: PASS"
+          else
+            echo "Static analysis: FAIL"
+            result=1
+          fi
+          test_result=0
+          flutter test >"$log_file" 2>&1 || test_result=$?
+          python3 - "$log_file" "$test_result" <<'PY'
           from pathlib import Path
           import re, sys
           s = Path(sys.argv[1]).read_text(errors="replace")
-          print(f"Compact test: {'PASS' if sys.argv[2] == '0' else 'FAIL'}")
-          for stage in ("initial", "resize", "open", "close"):
-              print(f"Overflow at {stage}: {s.count('OVERFLOW_STAGE_'+stage)}")
-          for origin in ("EDITOR", "PICKER", "DEFAULT_TOOLBAR", "APPBAR", "NAV_TOOLBAR", "DROPDOWN", "OUTLINED_BUTTON", "INPUT_DECORATOR", "PAPER_CANVAS", "SCROLL", "TAB_BAR", "BUTTON_BAR"):
-              count = s.count("OVERFLOW_ORIGIN_"+origin)
-              if count: print(f"Overflow origin category {origin}: {count}")
-          for ancestor in ("PAPER_PICKER", "TOOLBAR", "APPBAR", "DROPDOWN", "MODAL", "BUTTON", "CANVAS", "PAGE_CHIP"):
-              count = s.count("OVERFLOW_ANCESTOR_"+ancestor)
-              if count: print(f"Overflow ancestor category {ancestor}: {count}")
-          print(f"Collector error count: {s.count('OVERFLOW_COLLECTOR_FAILED')}")
-          print(f"Layout overflow assertion: {'yes' if 'RenderFlex overflowed' in s else 'no'}")
+          print(f"Complete Flutter suite: {'PASS' if sys.argv[2] == '0' else 'FAIL'}")
+          summary = re.findall(r"(\d+) tests passed,\s*(\d+) failed", s)
+          if summary:
+              passed, failed = summary[-1]
+              print(f"Tests passed: {passed}; failed: {failed}")
+          else:
+              passed = len(re.findall(r"^✅ ", s, re.M))
+              failed = len(re.findall(r"^##\[group\]❌ ", s, re.M))
+              print(f"Observed pass results: {passed}; failure groups: {failed}")
+          failures = re.findall(r"^##\[group\]❌[^\n]*\n(.*?)^##\[endgroup\]", s, re.M | re.S)
+          checks = {
+              "layout overflow": "RenderFlex overflowed",
+              "pending timers": "Timer is still pending",
+              "fixture wait timeout": "Condition did not become true",
+              "test timeout": "TimeoutException",
+              "unhandled exception": "Unhandled exception",
+              "assertion": "TestFailure",
+              "file access": "FileSystemException",
+              "unexpected error handler": "FlutterError.onError",
+              "framework exception": "EXCEPTION CAUGHT",
+          }
+          for label, marker in checks.items():
+              count = sum(marker.lower() in failure.lower() for failure in failures)
+              if count:
+                  print(f"Failure category {label}: {count}")
+          print(f"Unclassified groups: {sum(not any(marker.lower() in f.lower() for marker in checks.values()) for f in failures)}")
           PY
+          if [[ "$test_result" != 0 ]]; then result=1; fi
           exit "$result"
