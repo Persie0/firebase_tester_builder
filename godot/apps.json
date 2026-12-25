@@ -4,6 +4,7 @@
     "preset": "Android",
     "project_dir": ".",
     "secret_prefix": "TRAFFICALCHEMIST",
-    "billing": true
+    "billing": true,
+    "signing": "shared-kotlin"
   }
 }

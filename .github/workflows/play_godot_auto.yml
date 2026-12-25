@@ -89,33 +89,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Prepare upload signing identity
-        env:
-          UPLOAD_KEYSTORE: ${{ secrets[format('{0}_UPLOAD_KEYSTORE_BASE64', steps.target.outputs.secret_prefix)] }}
-          SIGNING_ALIAS: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
-          SIGNING_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
-          PUBLISH: ${{ inputs.publish_to_play }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$UPLOAD_KEYSTORE" && -z "$SIGNING_ALIAS" && -z "$SIGNING_PASSWORD" ]]; then
-            if [[ "$PUBLISH" == true ]]; then
-              echo '::error::Configure the registered app upload keystore, alias and password secrets before publishing.'
-              exit 1
-            fi
-            echo 'SIGNING_ENABLED=false' >> "$GITHUB_ENV"
-            echo '::notice::No upload identity configured. Building an unsigned validation AAB (not for Play upload).'
-            exit 0
-          fi
-          test -n "$UPLOAD_KEYSTORE" && test -n "$SIGNING_ALIAS" && test -n "$SIGNING_PASSWORD" || {
-            echo '::error::Incomplete upload signing identity.'; exit 1;
-          }
-          umask 077
-          key="$RUNNER_TEMP/godot-upload.keystore"
-          printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$key"
-          keytool -list -keystore "$key" -alias "$SIGNING_ALIAS" -storepass:env SIGNING_PASSWORD >/dev/null
-          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$key" >> "$GITHUB_ENV"
-          echo 'SIGNING_ENABLED=true' >> "$GITHUB_ENV"
-
       - name: Install shared Play API helper
         if: inputs.publish_to_play
         run: python3 -m pip install --quiet google-auth requests google-api-python-client==2.204.1
@@ -179,19 +152,17 @@ jobs:
           path.write_text('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'              + 'export/android/java_sdk_path = ' + json.dumps(os.environ['JAVA_HOME']) + '\n'              + 'export/android/android_sdk_path = ' + json.dumps(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME']) + '\n', encoding='utf-8')
           PY
 
-      - name: Configure public RevenueCat SDK key (optional)
+      - name: Check repository RevenueCat SDK configuration
         if: steps.target.outputs.billing == 'true'
-        env:
-          RC_KEY: ${{ secrets[format('{0}_REVENUECAT_ANDROID_KEY', steps.target.outputs.secret_prefix)] }}
         run: |
           set -euo pipefail
-          if [[ -z "$RC_KEY" ]]; then
-            echo '::notice::RevenueCat public SDK key not configured; billing permission is still included, but live purchases will be unavailable.'
-            exit 0
+          config="$PROJECT_ROOT/config/revenuecat.cfg"
+          if [[ ! -s "$config" ]]; then
+            echo '::notice::No repository RevenueCat SDK configuration found; live purchases may be unavailable.'
+          elif ! grep -Eq '^android_key[[:space:]]*=[[:space:]]*"goog_[A-Za-z0-9_-]+"[[:space:]]*$' "$config"; then
+            echo '::error::Repository RevenueCat Android SDK key must be a public goog_ key.'
+            exit 1
           fi
-          [[ "$RC_KEY" =~ ^goog_[A-Za-z0-9_-]+$ ]] || { echo '::error::Invalid RevenueCat public Android SDK key'; exit 1; }
-          mkdir -p "$PROJECT_ROOT/config"
-          printf '[revenuecat]\nandroid_key="%s"\n' "$RC_KEY" > "$PROJECT_ROOT/config/revenuecat.cfg"
 
       - name: Import assets and run headless game checks
         run: |
@@ -206,15 +177,11 @@ jobs:
             echo '::notice::No project-specific headless test runner configured.'
           fi
 
-      - name: Export release Android App Bundle
-        env:
-          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
-          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
+      - name: Export unsigned release Android App Bundle
         run: |
           set -euo pipefail
           args=()
           if [[ "$BILLING" == true ]]; then args+=(--billing); fi
-          if [[ "$SIGNING_ENABLED" == true ]]; then args+=(--signed); fi
           python3 builder/.github/scripts/godot_release.py configure \
             --project "$PROJECT_ROOT" --preset "$PRESET" --package "$PACKAGE_NAME" \
             --code "$BUILD_NUMBER" --name "$BUILD_NAME" "${args[@]}"
@@ -224,10 +191,74 @@ jobs:
           godot --headless --path "$PROJECT_ROOT" "${install[@]}" --export-release "$PRESET" "$AAB_PATH"
           test -s "$AAB_PATH"
 
-      - name: Verify AAB using pinned bundletool
+      # Use the same upload identity as the Kotlin builder, without copying it into the game.
+      - name: Checkout shared Kotlin signing identity
+        if: steps.target.outputs.signing == 'shared-kotlin'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: Persie0/Audiobooster
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN || github.token }}
+          path: .godot-signing
+          sparse-checkout: |
+            app/key.jks
+            key.properties
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Sign release AAB and verify upload certificate
         env:
-          SIGNING_ALIAS: ${{ secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] }}
-          SIGNING_PASSWORD: ${{ secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] }}
+          SIGNING_PROFILE: ${{ steps.target.outputs.signing }}
+          SHARED_STORE_PASSWORD: ${{ steps.target.outputs.signing == 'shared-kotlin' && secrets.STORE_PASSWORD || '' }}
+          SHARED_KEY_PASSWORD: ${{ steps.target.outputs.signing == 'shared-kotlin' && secrets.KEY_PASSWORD || '' }}
+          UPLOAD_KEYSTORE: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_KEYSTORE_BASE64', steps.target.outputs.secret_prefix)] || '' }}
+          UPLOAD_ALIAS: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] || '' }}
+          UPLOAD_PASSWORD: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] || '' }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/godot-upload.keystore"
+          trap 'rm -f "$key"; rm -rf "$GITHUB_WORKSPACE/.godot-signing"' EXIT
+          if [[ "$SIGNING_PROFILE" == shared-kotlin ]]; then
+            # Match the existing Kotlin release workflow's key.properties contract.
+            grep -Fxq 'storeFile=./key.jks' .godot-signing/key.properties
+            grep -Fxq 'keyAlias=key' .godot-signing/key.properties
+            test -s .godot-signing/app/key.jks
+            cp .godot-signing/app/key.jks "$key"
+            alias=key
+            export SIGNING_STORE_PASSWORD="$SHARED_STORE_PASSWORD"
+            export SIGNING_KEY_PASSWORD="$SHARED_KEY_PASSWORD"
+          else
+            if [[ -z "$UPLOAD_KEYSTORE" && -z "$UPLOAD_ALIAS" && -z "$UPLOAD_PASSWORD" && "$PUBLISH" != true ]]; then
+              echo 'SIGNING_ENABLED=false' >> "$GITHUB_ENV"
+              echo '::notice::No dedicated upload identity configured. Building an unsigned validation AAB (not for Play upload).'
+              exit 0
+            fi
+            test -n "$UPLOAD_KEYSTORE" && test -n "$UPLOAD_ALIAS" && test -n "$UPLOAD_PASSWORD" || {
+              echo '::error::Incomplete dedicated upload signing identity.'; exit 1;
+            }
+            printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$key"
+            alias="$UPLOAD_ALIAS"
+            export SIGNING_STORE_PASSWORD="$UPLOAD_PASSWORD"
+            export SIGNING_KEY_PASSWORD="$UPLOAD_PASSWORD"
+          fi
+          test -n "$SIGNING_STORE_PASSWORD" && test -n "$SIGNING_KEY_PASSWORD" || {
+            echo '::error::Missing upload signing passwords.'; exit 1;
+          }
+          # AABs use JAR signatures; sign after export so separate store/key passwords work.
+          expected=$(keytool -exportcert -alias "$alias" -keystore "$key" -storepass:env SIGNING_STORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          jarsigner -keystore "$key" -storepass:env SIGNING_STORE_PASSWORD -keypass:env SIGNING_KEY_PASSWORD "$AAB_PATH" "$alias"
+          jarsigner -verify "$AAB_PATH" > "$RUNNER_TEMP/signature-check.txt"
+          grep -q 'jar verified\.' "$RUNNER_TEMP/signature-check.txt"
+          if grep -qi 'unsigned entries' "$RUNNER_TEMP/signature-check.txt"; then
+            echo '::error::AAB contains unsigned entries.'; exit 1
+          fi
+          actual=$(keytool -printcert -jarfile "$AAB_PATH" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$expected" || { echo '::error::AAB signer does not match configured upload key.'; exit 1; }
+          echo 'AAB upload certificate verified.'
+          echo 'SIGNING_ENABLED=true' >> "$GITHUB_ENV"
+
+      - name: Verify AAB using pinned bundletool
         run: |
           set -euo pipefail
           jar="$RUNNER_TEMP/bundletool.jar"
@@ -240,14 +271,6 @@ jobs:
           python3 builder/.github/scripts/godot_release.py verify \
             --bundle "$AAB_PATH" --manifest "$RUNNER_TEMP/godot-manifest.xml" \
             --package "$PACKAGE_NAME" --code "$BUILD_NUMBER" --name "$BUILD_NAME" "${args[@]}"
-          if [[ "$SIGNING_ENABLED" == true ]]; then
-            jarsigner -verify "$AAB_PATH" > "$RUNNER_TEMP/signature-check.txt"
-            grep -q 'jar verified\.' "$RUNNER_TEMP/signature-check.txt"
-            expected=$(keytool -exportcert -alias "$SIGNING_ALIAS" -keystore "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" -storepass:env SIGNING_PASSWORD | sha256sum | cut -d' ' -f1)
-            actual=$(keytool -printcert -jarfile "$AAB_PATH" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
-            test "$actual" = "$expected" || { echo '::error::AAB signer does not match configured upload key.'; exit 1; }
-            echo 'AAB upload certificate verified.'
-          fi
           echo "Bundle: $PACKAGE_NAME ($BUILD_NUMBER), signed=$SIGNING_ENABLED" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v7.0.2
@@ -266,4 +289,6 @@ jobs:
             --package "$PACKAGE_NAME" --bundle "$AAB_PATH" --track "$PLAY_TRACK"
       - name: Remove temporary upload key
         if: always()
-        run: rm -f "$RUNNER_TEMP/godot-upload.keystore"
+        run: |
+          rm -f "$RUNNER_TEMP/godot-upload.keystore"
+          rm -rf "$GITHUB_WORKSPACE/.godot-signing"
