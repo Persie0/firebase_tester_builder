@@ -1,0 +1,9 @@
+{
+  "trafficalchemist": {
+    "package": "at.persie0.trafficalchemist",
+    "preset": "Android",
+    "project_dir": ".",
+    "secret_prefix": "TRAFFICALCHEMIST",
+    "billing": true
+  }
+}
