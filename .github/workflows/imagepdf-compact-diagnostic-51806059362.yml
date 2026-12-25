@@ -35,8 +35,10 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           p = Path("test/editor_page_logic_test.dart")
-          s = p.read_text()
-          s = "import 'package:flutter/foundation.dart' show FlutterError;\n" + s
+          whole = p.read_text()
+          offset = whole.index("  testWidgets('compact app bar keeps the paper picker")
+          limit = whole.index("  testWidgets(", offset + 5)
+          s = whole[offset:limit]
           start = "    await tester.binding.setSurfaceSize(const Size(320, 700));\n    await tester.pump();"
           end = "    expect(find.byType(PaperSizePicker), findsOneWidget);\n    expect(tester.takeException(), isNull);"
           if s.count(start) != 1 or s.count(end) != 1:
@@ -57,7 +59,7 @@ jobs:
               expect(resizeError, isNull);
               expect(pickerError, isNull);
           """)
-          p.write_text(s)
+          p.write_text("import 'package:flutter/foundation.dart' show FlutterError;\n" + whole[:offset] + s + whole[limit:])
           PY
           result=0
           flutter test test/editor_page_logic_test.dart --plain-name 'compact app bar keeps the paper picker and output actions reachable' --reporter expanded >"$log_file" 2>&1 || result=$?
