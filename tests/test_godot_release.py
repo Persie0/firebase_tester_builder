@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,31 +91,25 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertEqual(section["gradle_build/export_format"], "1")
         self.assertEqual(section["package/signed"], "false")
 
-    def test_croprally_uses_existing_android_preset_without_billing(self):
+    def test_croprally_uses_latest_pinned_godot_and_billing(self):
         registry = ROOT / "godot/apps.json"
         entry = release.registered_app(registry, "harvestlaufer")
-        self.assertEqual(entry["repository"], "Persie0/harvestlaufer")
         self.assertEqual(entry["package"], "at.persie0.croprally")
-        self.assertEqual(entry["preset"], "Android")
-        self.assertEqual(entry["billing"], "false")
-        self.assertEqual(entry["install_revenuecat"], "false")
-        self.assertEqual(entry["signing"], "shared-kotlin")
-        preset = PRESET.replace(PACKAGE, entry["package"]).replace(
-            'permissions/custom_permissions=PackedStringArray("com.android.vending.BILLING")\n', ""
-        ).replace("revenue_cat/enable_revenue_cat=true\n", "").replace(
-            "gradle_build/use_gradle_build=true", "gradle_build/use_gradle_build=false"
-        )
-        file = self.root / "export_presets.cfg"
-        file.write_text(preset)
-        release.configure(self.root, entry["preset"], entry["package"], 2, "validation", False)
-        _, cfg, section = release.read_preset(self.root, entry["preset"], entry["package"])
+        self.assertEqual(entry["billing"], "true")
+        self.assertEqual(entry["install_revenuecat"], "true")
+        self.assertEqual(entry["godot_version"], "4.8")
+        self.assertEqual(release.registered_app(registry, "flowforge")["godot_version"], "4.7.2")
+        self.assertEqual(release.registered_app(registry, "trafficalchemist")["godot_version"], "4.7.2")
+        (self.root / "project.godot").write_text('[application]\nconfig/features=PackedStringArray("4.8", "GL Compatibility")\n')
+        (self.root / "export_presets.cfg").write_text(PRESET.replace(PACKAGE, entry["package"]))
+        release.configure(self.root, entry["preset"], entry["package"], 2, "validation", False, True)
+        _, _, section = release.read_preset(self.root, entry["preset"], entry["package"], True)
         self.assertEqual(section["gradle_build/export_format"], "1")
-        self.assertEqual(section["gradle_build/use_gradle_build"], "true")
-        self.assertEqual(section["package/signed"], "false")
-        self.assertNotIn("permissions/custom_permissions", section)
-        self.assertEqual(cfg["preset.1.options"]["version/code"], "9")
-        release.verify_bundle(self.bundle(), self.manifest(package=entry["package"], billing=False),
-                              entry["package"], 7, "release", False)
+        with patch.dict("os.environ", {"GODOT_VERSION": "4.8"}):
+            release.read_preset(self.root, entry["preset"], entry["package"], True)
+        with patch.dict("os.environ", {"GODOT_VERSION": "4.7.2"}):
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                release.read_preset(self.root, entry["preset"], entry["package"], True)
 
     def test_install_revenuecat_requires_billing_registration(self):
         registry = self.root / "apps.json"
@@ -189,10 +183,11 @@ class GodotReleaseTests(unittest.TestCase):
             release.version_codes(service, PACKAGE)
         edits.delete.assert_called_once()
 
-    def manifest(self, package=PACKAGE, target=36, billing=True, version=7):
+    def manifest(self, package=PACKAGE, target=36, billing=True, version=7, billing_version="8.3.0"):
         file = self.root / "manifest.xml"
         permission = '<uses-permission android:name="com.android.vending.BILLING"/>' if billing else ""
-        file.write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" android:versionCode="{version}" android:versionName="release"><uses-sdk android:targetSdkVersion="{target}"/>{permission}</manifest>')
+        metadata = f'<application><meta-data android:name="com.google.android.play.billingclient.version" android:value="{billing_version}"/></application>' if billing_version else ""
+        file.write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}" android:versionCode="{version}" android:versionName="release"><uses-sdk android:targetSdkVersion="{target}"/>{permission}{metadata}</manifest>')
         return file
 
     def bundle(self, arm64=True):
@@ -203,7 +198,7 @@ class GodotReleaseTests(unittest.TestCase):
 
     def test_manifest_and_arm64_verification(self):
         release.verify_bundle(self.bundle(), self.manifest(), PACKAGE, 7, "release", True)
-        for kwargs in [{"package": "other.game"}, {"target": 35}, {"billing": False}, {"version": 6}]:
+        for kwargs in [{"package": "other.game"}, {"target": 35}, {"billing": False}, {"version": 6}, {"billing_version": ""}, {"billing_version": "7.1.1"}]:
             with self.assertRaises(ValueError):
                 release.verify_bundle(self.bundle(), self.manifest(**kwargs), PACKAGE, 7, "release", True)
         with self.assertRaises(ValueError):
@@ -232,6 +227,8 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertIn("- harvestlaufer", text)
         self.assertIn("--script res://tests/check.gd", text)
         self.assertIn("Failures: 0", text)
+        self.assertIn("steps.target.outputs.godot_version", text)
+        self.assertIn("b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78", text)
         self.assertNotIn("production", text)
 
 

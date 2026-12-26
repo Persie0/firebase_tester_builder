@@ -23,6 +23,7 @@
     "secret_prefix": "HARVESTLAUFER",
     "billing": true,
     "signing": "shared-kotlin",
-    "install_revenuecat": true
+    "install_revenuecat": true,
+    "godot_version": "4.8"
   }
 }
