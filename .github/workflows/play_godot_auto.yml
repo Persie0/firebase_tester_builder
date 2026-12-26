@@ -208,6 +208,10 @@ jobs:
               --script res://tests/check.gd 2>&1 | tee "$RUNNER_TEMP/croprally-check.log"
             grep -Fxq 'Failures: 0' "$RUNNER_TEMP/croprally-check.log"
             if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$RUNNER_TEMP/croprally-check.log"; then exit 1; fi
+            XDG_DATA_HOME="$data" timeout 180s godot --headless --path "$PROJECT_ROOT" \
+              --script res://tests/billing_check.gd 2>&1 | tee "$RUNNER_TEMP/croprally-billing.log"
+            grep -Fxq 'Billing failures: 0' "$RUNNER_TEMP/croprally-billing.log"
+            if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$RUNNER_TEMP/croprally-billing.log"; then exit 1; fi
             rm -rf "$data"
           else
             echo '::notice::No project-specific headless test runner configured.'

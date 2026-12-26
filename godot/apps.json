@@ -21,7 +21,8 @@
     "preset": "Android",
     "project_dir": ".",
     "secret_prefix": "HARVESTLAUFER",
-    "billing": false,
-    "signing": "shared-kotlin"
+    "billing": true,
+    "signing": "shared-kotlin",
+    "install_revenuecat": true
   }
 }
