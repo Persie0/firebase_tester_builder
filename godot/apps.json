@@ -15,5 +15,13 @@
     "billing": true,
     "signing": "shared-kotlin",
     "install_revenuecat": true
+  },
+  "harvestlaufer": {
+    "package": "at.persie0.croprally",
+    "preset": "Android",
+    "project_dir": ".",
+    "secret_prefix": "HARVESTLAUFER",
+    "billing": false,
+    "signing": "shared-kotlin"
   }
 }

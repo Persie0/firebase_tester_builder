@@ -91,6 +91,32 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertEqual(section["gradle_build/export_format"], "1")
         self.assertEqual(section["package/signed"], "false")
 
+    def test_croprally_uses_existing_android_preset_without_billing(self):
+        registry = ROOT / "godot/apps.json"
+        entry = release.registered_app(registry, "harvestlaufer")
+        self.assertEqual(entry["repository"], "Persie0/harvestlaufer")
+        self.assertEqual(entry["package"], "at.persie0.croprally")
+        self.assertEqual(entry["preset"], "Android")
+        self.assertEqual(entry["billing"], "false")
+        self.assertEqual(entry["install_revenuecat"], "false")
+        self.assertEqual(entry["signing"], "shared-kotlin")
+        preset = PRESET.replace(PACKAGE, entry["package"]).replace(
+            'permissions/custom_permissions=PackedStringArray("com.android.vending.BILLING")\n', ""
+        ).replace("revenue_cat/enable_revenue_cat=true\n", "").replace(
+            "gradle_build/use_gradle_build=true", "gradle_build/use_gradle_build=false"
+        )
+        file = self.root / "export_presets.cfg"
+        file.write_text(preset)
+        release.configure(self.root, entry["preset"], entry["package"], 2, "validation", False)
+        _, cfg, section = release.read_preset(self.root, entry["preset"], entry["package"])
+        self.assertEqual(section["gradle_build/export_format"], "1")
+        self.assertEqual(section["gradle_build/use_gradle_build"], "true")
+        self.assertEqual(section["package/signed"], "false")
+        self.assertNotIn("permissions/custom_permissions", section)
+        self.assertEqual(cfg["preset.1.options"]["version/code"], "9")
+        release.verify_bundle(self.bundle(), self.manifest(package=entry["package"], billing=False),
+                              entry["package"], 7, "release", False)
+
     def test_install_revenuecat_requires_billing_registration(self):
         registry = self.root / "apps.json"
         entry = {"package": PACKAGE, "secret_prefix": "GAME", "billing": False, "install_revenuecat": True}
@@ -203,6 +229,9 @@ class GodotReleaseTests(unittest.TestCase):
         self.assertLess(text.index("Install pinned repository RevenueCat plugin"), text.index("Resolve release version"))
         self.assertLess(text.index("enable-revenuecat"), text.index("Import assets and run headless game checks"))
         self.assertIn("run_flowforge_check gameplay_tests.gd", text)
+        self.assertIn("- harvestlaufer", text)
+        self.assertIn("--script res://tests/check.gd", text)
+        self.assertIn("Failures: 0", text)
         self.assertNotIn("production", text)
 
 

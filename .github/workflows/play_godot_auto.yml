@@ -11,6 +11,7 @@ on:
         options:
           - trafficalchemist
           - flowforge
+          - harvestlaufer
         default: trafficalchemist
       branch:
         description: 'Branch/tag/SHA to build; empty uses default branch'
@@ -201,6 +202,13 @@ jobs:
             run_flowforge_check level_tests.gd 'generated levels validated' --quit-after 500
             run_flowforge_check gameplay_tests.gd 'gameplay interactions and 60 level completions validated'
             run_flowforge_check economy_tests.gd 'fail-closed IAP tests validated'
+          elif [[ "$APP" == harvestlaufer ]]; then
+            data=$(mktemp -d "$RUNNER_TEMP/croprally-test.XXXXXX")
+            XDG_DATA_HOME="$data" timeout 180s godot --headless --path "$PROJECT_ROOT" \
+              --script res://tests/check.gd 2>&1 | tee "$RUNNER_TEMP/croprally-check.log"
+            grep -Fxq 'Failures: 0' "$RUNNER_TEMP/croprally-check.log"
+            if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$RUNNER_TEMP/croprally-check.log"; then exit 1; fi
+            rm -rf "$data"
           else
             echo '::notice::No project-specific headless test runner configured.'
           fi
