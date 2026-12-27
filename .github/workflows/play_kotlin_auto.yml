@@ -311,7 +311,7 @@ jobs:
         if: steps.project.outputs.has_wrapper == 'false'
         uses: gradle/actions/setup-gradle@v6.5.0
         with:
-          gradle-version: '9.6.0'
+          gradle-version: ${{ steps.project.outputs.gradle_version }}
 
       - name: Configure Gradle launcher
         shell: bash

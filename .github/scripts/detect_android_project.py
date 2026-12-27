@@ -14,15 +14,16 @@ SKIP_DIRS = {
 }
 
 
-# Minimum versions from https://developer.android.com/build/releases/about-agp
+# Stay on the latest stable Gradle release for the detected AGP major.
+# Gradle 9.9.4 is tested with AGP 9.x; retain Gradle 8 for older plugins.
+# https://docs.gradle.org/current/userguide/compatibility.html
 AGP_GRADLE_VERSIONS = {
-    (8, 11): "8.13", (8, 12): "8.13", (8, 13): "8.13",
-    (9, 0): "9.1.0", (9, 1): "9.3.1", (9, 2): "9.4.1",
-    (9, 3): "9.5.0", (9, 4): "9.6.0", (9, 5): "9.6.0",
+    **{(8, minor): "8.14.9" for minor in range(9, 14)},
+    **{(9, minor): "9.9.4" for minor in range(0, 6)},
 }
 ANDROID_PLUGIN = r"com\.android\.(?:application|library|test|dynamic-feature)"
 VERSION = r"(\d+)\.(\d+)(?:\.[0-9A-Za-z.+-]+)?"
-DEFAULT_GRADLE_VERSION = "8.12.1"
+DEFAULT_GRADLE_VERSION = "8.14.9"
 
 
 def standalone_gradle_version(root: Path) -> str:

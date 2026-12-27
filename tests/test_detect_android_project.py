@@ -48,8 +48,9 @@ class AndroidProjectDetectorTest(unittest.TestCase):
         project = create_project(self.root, "android", wrapper=False)
         build = project / "build.gradle.kts"
         for agp, gradle in (
-            ("9.4.0", "9.6.0"), ("9.3.0", "9.5.0"), ("9.1.1", "9.3.1"),
-            ("8.12.0", "8.13"), ("8.9.0", "8.12.1"),
+            ("9.5.0", "9.9.4"), ("9.4.0", "9.9.4"), ("9.3.0", "9.9.4"),
+            ("9.2.0", "9.9.4"), ("9.1.1", "9.9.4"), ("9.0.1", "9.9.4"),
+            ("8.13.0", "8.14.9"), ("8.12.0", "8.14.9"), ("8.9.0", "8.14.9"),
         ):
             with self.subTest(agp=agp):
                 build.write_text(f'plugins {{ id("com.android.application") version "{agp}" apply false }}')
@@ -61,12 +62,12 @@ class AndroidProjectDetectorTest(unittest.TestCase):
         (project / "gradle" / "libs.versions.toml").write_text(
             '[versions]\nagp = "9.4.0"\n[plugins]\nandroid = { id = "com.android.application", version.ref = "agp" }\n'
         )
-        self.assertEqual(detector.detect(self.root)["gradle_version"], "9.6.0")
+        self.assertEqual(detector.detect(self.root)["gradle_version"], "9.9.4")
 
     def test_standalone_gradle_from_groovy_classpath(self):
         project = create_project(self.root, "android", wrapper=False)
         (project / "build.gradle").write_text("classpath 'com.android.tools.build:gradle:9.0.1'")
-        self.assertEqual(detector.detect(self.root)["gradle_version"], "9.1.0")
+        self.assertEqual(detector.detect(self.root)["gradle_version"], "9.9.4")
 
     def test_skip_silence_player_layout(self):
         create_project(self.root, "kotlin-android")
