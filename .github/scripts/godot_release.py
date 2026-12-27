@@ -35,7 +35,7 @@ def registered_app(registry, app):
     install_revenuecat = entry.get("install_revenuecat", False)
     if not isinstance(install_revenuecat, bool) or (install_revenuecat and entry.get("billing") is not True):
         raise ValueError("RevenueCat installation requires a registered billing app")
-    godot_version = entry.get("godot_version", "4.7.2")
+    godot_version = entry.get("godot_version", "4.8")
     if godot_version not in {"4.7.2", "4.8"}:
         raise ValueError("Unsupported pinned Godot version")
     return dict(godot_version=godot_version, repository="Persie0/" + app, package=entry["package"],
