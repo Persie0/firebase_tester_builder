@@ -35,7 +35,10 @@ def registered_app(registry, app):
     install_revenuecat = entry.get("install_revenuecat", False)
     if not isinstance(install_revenuecat, bool) or (install_revenuecat and entry.get("billing") is not True):
         raise ValueError("RevenueCat installation requires a registered billing app")
-    return dict(repository="Persie0/" + app, package=entry["package"],
+    godot_version = entry.get("godot_version", "4.8")
+    if godot_version not in {"4.7.2", "4.8"}:
+        raise ValueError("Unsupported pinned Godot version")
+    return dict(godot_version=godot_version, repository="Persie0/" + app, package=entry["package"],
                 preset=preset, project_dir=str(project_dir),
                 secret_prefix=entry["secret_prefix"], signing=signing,
                 billing=str(bool(entry.get("billing", False))).lower(),
@@ -48,8 +51,14 @@ def read_preset(project, preset, package, require_billing=False):
         raise ValueError("project.godot is missing")
     contents = (project / "project.godot").read_text(encoding="utf-8")
     features = re.search(r"^config/features\s*=\s*PackedStringArray\(([^\n]*)\)", contents, re.M)
-    if not features or '"4.7"' not in features.group(1) or '"C#"' in features.group(1):
-        raise ValueError("This runner supports standard Godot 4.7 GDScript projects")
+    supported = {'"4.7"', '"4.8"'}
+    pinned = os.environ.get("GODOT_VERSION")
+    if pinned:
+        if pinned not in {"4.7.2", "4.8"}:
+            raise ValueError("Unsupported pinned Godot version")
+        supported = {json.dumps(".".join(pinned.split(".")[:2]))}
+    if not features or not any(v in features.group(1) for v in supported) or '"C#"' in features.group(1):
+        raise ValueError("Project features do not match the supported pinned standard Godot runner")
     file = project / "export_presets.cfg"
     cfg = configparser.ConfigParser(interpolation=None, strict=True)
     cfg.optionxform = str
@@ -135,7 +144,7 @@ def configure(project, preset, package, code, name, signed, require_billing=Fals
     section["version/code"] = str(code)
     section["version/name"] = json.dumps(name)
     section["gradle_build/use_gradle_build"] = "true"
-    section["gradle_build/export_format"] = "1"  # Godot 4.7 enum: AAB
+    section["gradle_build/export_format"] = "1"  # Godot 4.7/4.8 enum: AAB
     section["gradle_build/target_sdk"] = json.dumps(str(TARGET_SDK))
     section["package/signed"] = str(signed).lower()
     with file.open("w", encoding="utf-8") as output:
@@ -154,6 +163,12 @@ def verify_bundle(bundle, manifest, package, code, name, require_billing=False):
     permissions = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
     if require_billing and "com.android.vending.BILLING" not in permissions:
         raise ValueError("Billing permission missing from actual AAB manifest")
+    if require_billing:
+        versions = [item.get(ANDROID + "value", "") for item in root.findall("./application/meta-data")
+                    if item.get(ANDROID + "name") == "com.google.android.play.billingclient.version"]
+        if len(versions) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", versions[0]) or int(versions[0].split(".")[0]) < 8:
+            raise ValueError("Actual AAB needs Play Billing Library 8.0.0 or newer (missing or outdated billingclient.version)")
+        print(f"Verified Play Billing Library version: {versions[0]}")
     with zipfile.ZipFile(bundle) as archive:
         if not any(n.startswith("base/lib/arm64-v8a/") and n.endswith(".so") for n in archive.namelist()):
             raise ValueError("AAB has no arm64-v8a native library")

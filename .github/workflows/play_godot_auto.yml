@@ -70,6 +70,7 @@ jobs:
           PACKAGE_NAME: ${{ steps.target.outputs.package }}
           PRESET: ${{ steps.target.outputs.preset }}
           BILLING: ${{ steps.target.outputs.billing }}
+          GODOT_VERSION: ${{ steps.target.outputs.godot_version }}
           APP: ${{ inputs.app }}
         run: |
           set -euo pipefail
@@ -83,12 +84,13 @@ jobs:
             echo "BILLING=$BILLING"
             echo "APP=$APP"
             echo "AAB_PATH=$RUNNER_TEMP/godot-output/$APP.aab"
-            echo "XDG_DATA_HOME=$HOME/.cache/godot-release/4.7.2/data"
+            echo "GODOT_VERSION=$GODOT_VERSION"
+            echo "XDG_DATA_HOME=$HOME/.cache/godot-release/$GODOT_VERSION/data"
             echo "XDG_CONFIG_HOME=$RUNNER_TEMP/godot-config"
           } >> "$GITHUB_ENV"
           echo "Source commit: $(git -C game rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
-      # Godot 4.7.2 export template requires Java 17 and Android 36.
+      # Godot 4.7.2 and 4.8 export templates require Java 17 and Android 36.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -130,37 +132,47 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: |
-            ~/.cache/godot-release/4.7.2/bin
-            ~/.cache/godot-release/4.7.2/data/godot/export_templates/4.7.2.stable
-          key: godot-4.7.2-stable-android-linux-x64-v1-f298490b
+            ~/.cache/godot-release/${{ steps.target.outputs.godot_version }}/bin
+            ~/.cache/godot-release/${{ steps.target.outputs.godot_version }}/data/godot/export_templates/${{ steps.target.outputs.godot_version }}.stable
+          key: godot-${{ steps.target.outputs.godot_version }}-stable-android-linux-x64-v2
       - name: Install pinned Godot editor and Android export templates
         run: |
           set -euo pipefail
-          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
-          bin="$HOME/.cache/godot-release/4.7.2/bin"
-          templates="$XDG_DATA_HOME/godot/export_templates/4.7.2.stable"
+          case "$GODOT_VERSION" in
+            4.7.2)
+              editor_sha=cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+              templates_sha=f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011 ;;
+            4.8)
+              editor_sha=df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
+              templates_sha=b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78 ;;
+            *) echo "::error::Unsupported Godot version"; exit 1 ;;
+          esac
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION-stable"
+          bin="$HOME/.cache/godot-release/$GODOT_VERSION/bin"
+          templates="$XDG_DATA_HOME/godot/export_templates/$GODOT_VERSION.stable"
           mkdir -p "$bin" "$templates"
           if [[ ! -x "$bin/godot" ]]; then
-            curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
-            echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $RUNNER_TEMP/godot.zip" | sha256sum --check
-            unzip -j -o "$RUNNER_TEMP/godot.zip" Godot_v4.7.2-stable_linux.x86_64 -d "$bin"
-            mv "$bin/Godot_v4.7.2-stable_linux.x86_64" "$bin/godot"
+            curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
+            echo "$editor_sha  $RUNNER_TEMP/godot.zip" | sha256sum --check
+            unzip -j -o "$RUNNER_TEMP/godot.zip" Godot_v${GODOT_VERSION}-stable_linux.x86_64 -d "$bin"
+            mv "$bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$bin/godot"
             chmod +x "$bin/godot"
             rm "$RUNNER_TEMP/godot.zip"
           fi
           if [[ ! -s "$templates/android_source.zip" || ! -s "$templates/android_release.apk" || ! -s "$templates/android_debug.apk" || ! -s "$templates/version.txt" ]]; then
-            curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
-            echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  $RUNNER_TEMP/templates.tpz" | sha256sum --check
+            curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+            echo "$templates_sha  $RUNNER_TEMP/templates.tpz" | sha256sum --check
             unzip -j -o "$RUNNER_TEMP/templates.tpz" 'templates/android_source.zip' 'templates/android_release.apk' 'templates/android_debug.apk' 'templates/version.txt' -d "$templates"
             rm "$RUNNER_TEMP/templates.tpz"
           fi
-          "$bin/godot" --version | grep -E '^4\.7\.2\.stable'
+          "$bin/godot" --version | grep -F "$GODOT_VERSION.stable"
           echo "$bin" >> "$GITHUB_PATH"
           mkdir -p "$XDG_CONFIG_HOME/godot"
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          path = Path(os.environ['XDG_CONFIG_HOME']) / 'godot/editor_settings-4.7.tres'
+          minor = ".".join(os.environ["GODOT_VERSION"].split(".")[:2])
+          path = Path(os.environ['XDG_CONFIG_HOME']) / f'godot/editor_settings-{minor}.tres' 
           path.write_text('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'              + 'export/android/java_sdk_path = ' + json.dumps(os.environ['JAVA_HOME']) + '\n'              + 'export/android/android_sdk_path = ' + json.dumps(os.environ.get('ANDROID_SDK_ROOT') or os.environ['ANDROID_HOME']) + '\n', encoding='utf-8')
           PY
 
@@ -208,6 +220,10 @@ jobs:
               --script res://tests/check.gd 2>&1 | tee "$RUNNER_TEMP/croprally-check.log"
             grep -Fxq 'Failures: 0' "$RUNNER_TEMP/croprally-check.log"
             if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$RUNNER_TEMP/croprally-check.log"; then exit 1; fi
+            XDG_DATA_HOME="$data" timeout 180s godot --headless --path "$PROJECT_ROOT" \
+              --script res://tests/billing_check.gd 2>&1 | tee "$RUNNER_TEMP/croprally-billing.log"
+            grep -Fxq 'Billing failures: 0' "$RUNNER_TEMP/croprally-billing.log"
+            if grep -Ei '(SCRIPT ERROR|Parse Error|ERROR:)' "$RUNNER_TEMP/croprally-billing.log"; then exit 1; fi
             rm -rf "$data"
           else
             echo '::notice::No project-specific headless test runner configured.'

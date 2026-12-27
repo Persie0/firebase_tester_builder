@@ -5,7 +5,8 @@
     "project_dir": ".",
     "secret_prefix": "TRAFFICALCHEMIST",
     "billing": true,
-    "signing": "shared-kotlin"
+    "signing": "shared-kotlin",
+    "godot_version": "4.8"
   },
   "flowforge": {
     "package": "at.persie0.gridveer",
@@ -14,14 +15,17 @@
     "secret_prefix": "FLOWFORGE",
     "billing": true,
     "signing": "shared-kotlin",
-    "install_revenuecat": true
+    "install_revenuecat": true,
+    "godot_version": "4.8"
   },
   "harvestlaufer": {
     "package": "at.persie0.croprally",
     "preset": "Android",
     "project_dir": ".",
     "secret_prefix": "HARVESTLAUFER",
-    "billing": false,
-    "signing": "shared-kotlin"
+    "billing": true,
+    "signing": "shared-kotlin",
+    "install_revenuecat": true,
+    "godot_version": "4.8"
   }
 }
