@@ -309,13 +309,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NDK_VERSIONS="$(python3 .firebase_builder/.github/scripts/detect_android_ndk.py --root android)"
-          if [ -z "$NDK_VERSIONS" ]; then
-            # Flutter's default remains independent of explicit app overrides.
-            NDK_VERSIONS=29.0.14206865
-          fi
+          FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")}"
+          NDK_VERSIONS="$(python3 .firebase_builder/.github/scripts/detect_android_ndk.py --root android --flutter-sdk "$FLUTTER_SDK")"
           mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
           for NDK_VERSION in "${NDK_PINS[@]}"; do
+            if [ -f "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION/source.properties" ]; then
+              echo "NDK $NDK_VERSION already installed"
+              continue
+            fi
             echo y | sdkmanager "ndk;${NDK_VERSION}" --sdk_root="$ANDROID_SDK_ROOT"
           done
           NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"

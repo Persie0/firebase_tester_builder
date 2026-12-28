@@ -140,10 +140,15 @@ jobs:
         run: |
           set -euo pipefail
           NDK_SEARCH_ROOT="$PROJECT_ROOT"
-          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then NDK_SEARCH_ROOT="$PROJECT_ROOT/android"; fi
+          NDK_ARGS=()
+          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then
+            NDK_SEARCH_ROOT="$PROJECT_ROOT/android"
+            FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")}"
+            NDK_ARGS+=(--flutter-sdk "$FLUTTER_SDK")
+          fi
           if [ ! -d "$NDK_SEARCH_ROOT" ]; then exit 0; fi
 
-          NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$NDK_SEARCH_ROOT")"
+          NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$NDK_SEARCH_ROOT" "${NDK_ARGS[@]}")"
           if [ -z "$NDK_VERSIONS" ] && find "$NDK_SEARCH_ROOT" -name CMakeLists.txt -print -quit | grep -q .; then
             # Keep the existing AGP-default fallback for unpinned native modules.
             NDK_VERSIONS='28.2.13676358'
@@ -151,6 +156,10 @@ jobs:
           if [ -n "$NDK_VERSIONS" ]; then
             mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
             for NDK_VERSION in "${NDK_PINS[@]}"; do
+              if [ -f "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}/ndk/$NDK_VERSION/source.properties" ]; then
+                echo "NDK $NDK_VERSION already installed"
+                continue
+              fi
               echo "Installing NDK $NDK_VERSION"
               sdkmanager "ndk;$NDK_VERSION" >/dev/null
             done

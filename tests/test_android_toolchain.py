@@ -37,6 +37,26 @@ class ToolchainTests(unittest.TestCase):
         self.write("build.gradle", "ndkVersion = '30.0.16248370'")
         self.assertEqual(versions(self.root), ["30.0.16248370"])
 
+    def test_flutter_default_is_installed_after_explicit_app_pin(self):
+        self.write("app/build.gradle.kts", 'ndkVersion = "30.0.16248370"')
+        self.write("flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt",
+                   'val ndkVersion: String = "28.2.13676358"')
+        self.assertEqual(versions(self.root, self.root / "flutter"),
+                         ["30.0.16248370", "28.2.13676358"])
+
+    def test_flutter_default_deduplicates_and_dynamic_defaults(self):
+        self.write("app/build.gradle.kts", 'ndkVersion = "28.2.13676358"')
+        self.write("flutter/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt",
+                   'val ndkVersion: String = "28.2.13676358"')
+        self.assertEqual(versions(self.root, self.root / "flutter"), ["28.2.13676358"])
+        self.write("app/build.gradle.kts", "ndkVersion = flutter.ndkVersion")
+        self.assertEqual(versions(self.root, self.root / "flutter"), ["28.2.13676358"])
+
+    def test_unknown_flutter_sdk_preserves_previous_fallback_and_agp_default(self):
+        self.write("app/build.gradle.kts", 'ndkVersion = "30.0.16248370"')
+        self.assertEqual(versions(self.root, self.root / "unknown"),
+                         ["30.0.16248370", "29.0.14206865", "28.2.13676358"])
+
     def archive(self, agp="8.13.2", ndk="29.0.14206865", wrapper="8.14.5"):
         target = self.root / "android_source.zip"
         with ZipFile(target, "w") as archive:

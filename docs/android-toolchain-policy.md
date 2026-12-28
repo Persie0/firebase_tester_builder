@@ -8,9 +8,14 @@ the AGP/app. Flutter 3.50 requires AGP >=9.1.1. AGP 9.5 requires Gradle >=9.6.0;
 do not install preview AGP or NDK versions to satisfy a production build.
 
 The debug/release builders install every distinct explicit local module NDK pin,
-application first. Dynamic values such as `flutter.ndkVersion` remain under
-Gradle/Flutter control, not a heuristic override; existing unpinned fallbacks
-are retained. The pin scanner does not evaluate arbitrary Gradle scripts.
+application first. Flutter builds also install the default NDK declared by the
+installed SDK's `FlutterExtension.kt` (28.2.13676358 in the checked SDK), even
+when the application explicitly pins r30. Plugins from pub.dev such as `jni`
+can independently select `flutter.ndkVersion`; installing r30 alone is not
+sufficient. Do not rewrite third-party plugins or change application-first
+`ANDROID_NDK_HOME`. Existing side-by-side packages are skipped. Unknown SDK
+layouts retain the previous 29.0.14206865 fallback plus 28.2.13676358. The pin
+scanner does not evaluate arbitrary Gradle scripts.
 
 The shared debug and native Play runners use Java 21 for Gradle 8.5+ (including
 standalone Gradle selected by the detector), preserving Java 17 for older or
