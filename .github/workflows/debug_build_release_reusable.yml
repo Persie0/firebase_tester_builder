@@ -80,6 +80,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/detect_android_project.py
+            .github/scripts/detect_android_ndk.py
           sparse-checkout-cone-mode: false
 
       - name: Detect project type
@@ -139,15 +140,21 @@ jobs:
         run: |
           set -euo pipefail
           NDK_SEARCH_ROOT="$PROJECT_ROOT"
-          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then NDK_SEARCH_ROOT='android'; fi
+          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then NDK_SEARCH_ROOT="$PROJECT_ROOT/android"; fi
           if [ ! -d "$NDK_SEARCH_ROOT" ]; then exit 0; fi
 
-          NDK_VERSION="$(grep -RhoE 'ndkVersion[[:space:]]*=?[[:space:]]*["'\''][0-9.]+["'\'']' "$NDK_SEARCH_ROOT" --include='*.gradle' --include='*.gradle.kts' 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' || true)"
-          if [ -z "$NDK_VERSION" ] && find "$NDK_SEARCH_ROOT" -name CMakeLists.txt -print -quit | grep -q .; then
-            NDK_VERSION='28.2.13676358'
+          NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$NDK_SEARCH_ROOT")"
+          if [ -z "$NDK_VERSIONS" ] && find "$NDK_SEARCH_ROOT" -name CMakeLists.txt -print -quit | grep -q .; then
+            # Keep the existing AGP-default fallback for unpinned native modules.
+            NDK_VERSIONS='28.2.13676358'
           fi
-          if [ -n "$NDK_VERSION" ]; then
-            sdkmanager "ndk;$NDK_VERSION" >/dev/null
+          if [ -n "$NDK_VERSIONS" ]; then
+            while IFS= read -r NDK_VERSION; do
+              echo "Installing NDK $NDK_VERSION"
+              sdkmanager "ndk;$NDK_VERSION" >/dev/null
+            done <<< "$NDK_VERSIONS"
+          else
+            echo 'No explicit/native NDK requirement detected.'
           fi
 
       - name: Build Flutter debug APK

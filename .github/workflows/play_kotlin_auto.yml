@@ -149,6 +149,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/detect_android_project.py
+            .github/scripts/detect_android_ndk.py
             .github/scripts/play_native_symbols.py
             .github/scripts/publish_play.py
           sparse-checkout-cone-mode: false
@@ -382,9 +383,12 @@ jobs:
             fi
           fi
 
-          NDK_VERSION="$(grep -RhoE 'ndkVersion[[:space:]]*=?[[:space:]]*["'\''][0-9.]+["'\'']' "$PROJECT_ROOT" --include='*.gradle' --include='*.gradle.kts' 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' || true)"
-          if [ -n "$NDK_VERSION" ]; then
-            sdkmanager "ndk;$NDK_VERSION" >/dev/null
+          NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$PROJECT_ROOT")"
+          if [ -n "$NDK_VERSIONS" ]; then
+            while IFS= read -r NDK_VERSION; do
+              sdkmanager "ndk;$NDK_VERSION" >/dev/null
+            done <<< "$NDK_VERSIONS"
+            NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"
             echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           fi
 

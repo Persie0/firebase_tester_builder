@@ -165,6 +165,9 @@ jobs:
             unzip -j -o "$RUNNER_TEMP/templates.tpz" 'templates/android_source.zip' 'templates/android_release.apk' 'templates/android_debug.apk' 'templates/version.txt' -d "$templates"
             rm "$RUNNER_TEMP/templates.tpz"
           fi
+          # Verify the engine's bundled Gradle and NDK pins, including cached templates.
+          python3 builder/.github/scripts/verify_godot_toolchain.py \
+            --version "$GODOT_VERSION" --template "$templates/android_source.zip" | tee -a "$GITHUB_STEP_SUMMARY"
           "$bin/godot" --version | grep -F "$GODOT_VERSION.stable"
           echo "$bin" >> "$GITHUB_PATH"
           mkdir -p "$XDG_CONFIG_HOME/godot"

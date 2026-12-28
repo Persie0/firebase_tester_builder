@@ -88,6 +88,7 @@ jobs:
           path: .firebase_builder
           persist-credentials: false
           sparse-checkout: |
+            .github/scripts/detect_android_ndk.py
             .github/scripts/play_native_symbols.py
             .github/scripts/publish_play.py
           sparse-checkout-cone-mode: false
@@ -116,6 +117,17 @@ jobs:
           sed -i "s/versionCode = 1/versionCode = ${BUILD_NUMBER}/" app/build.gradle.kts
           echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
           echo "BUILD_NAME=$(date -u +'%Y%m%d%H%M%S')" >> "$GITHUB_ENV"
+      - name: Pre-install Skip Silence NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_VERSIONS="$(python3 .firebase_builder/.github/scripts/detect_android_ndk.py --root kotlin-android)"
+          if [ -n "$NDK_VERSIONS" ]; then
+            while IFS= read -r NDK_VERSION; do
+              sdkmanager "ndk;$NDK_VERSION" >/dev/null
+            done <<< "$NDK_VERSIONS"
+          fi
+
       - name: Configure Skip Silence native debug symbols
         run: python3 .firebase_builder/.github/scripts/play_native_symbols.py configure kotlin-android/app/build.gradle.kts
       - name: Build and verify Android release
@@ -185,6 +197,7 @@ jobs:
           path: .firebase_builder
           sparse-checkout: |
             .github/scripts/verify_r8_min_scores.py
+            .github/scripts/detect_android_ndk.py
             .github/scripts/play_native_symbols.py
             .github/scripts/publish_play.py
           sparse-checkout-cone-mode: false
@@ -295,11 +308,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          NDK_VERSION="$(grep -r 'ndkVersion' android/ --include='*.gradle' --include='*.gradle.kts' 2>/dev/null | grep -oP '"\K[^"]+' | head -n 1 || true)"
-          if [ -z "$NDK_VERSION" ]; then
-            NDK_VERSION=29.0.14206865
+          NDK_VERSIONS="$(python3 .firebase_builder/.github/scripts/detect_android_ndk.py --root android)"
+          if [ -z "$NDK_VERSIONS" ]; then
+            # Flutter's default remains independent of explicit app overrides.
+            NDK_VERSIONS=29.0.14206865
           fi
-          echo y | sdkmanager "ndk;${NDK_VERSION}" --sdk_root="$ANDROID_SDK_ROOT"
+          while IFS= read -r NDK_VERSION; do
+            sdkmanager "ndk;${NDK_VERSION}" --sdk_root="$ANDROID_SDK_ROOT"
+          done <<< "$NDK_VERSIONS"
+          NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Free disk space
