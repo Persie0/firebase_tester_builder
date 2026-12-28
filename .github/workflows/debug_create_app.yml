@@ -22,7 +22,7 @@ on:
         default: ''
         type: string
       project_dir:
-        description: 'Optional Android Gradle project subfolder (auto-detected if empty)'
+        description: 'Optional Flutter, Capacitor, or Android project subfolder (auto-detected if empty)'
         required: false
         default: ''
         type: string
@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: debug-create-${{ github.event_name == 'workflow_dispatch' && inputs.owner || 'push' }}-${{ github.event_name == 'workflow_dispatch' && inputs.app || github.ref }}
+  group: debug-create-${{ github.event_name == 'workflow_dispatch' && inputs.owner || 'push' }}-${{ github.event_name == 'workflow_dispatch' && inputs.app || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -131,16 +131,6 @@ jobs:
           echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
           echo "Building $TARGET_REPO@$TARGET_SHA"
 
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
       - name: Checkout Android project detector
         uses: actions/checkout@v7
         with:
@@ -161,7 +151,54 @@ jobs:
           set -euo pipefail
           python3 .firebase_builder_detector/.github/scripts/detect_android_project.py \
             --project-dir "${SELECTED_PROJECT_DIR:-}" \
+            --mode debug --app-name "$TARGET_APP" \
             --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.project.outputs.type == 'capacitor' && '21' || '17' }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Setup Node for Capacitor
+        if: steps.project.outputs.type == 'capacitor'
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.project.outputs.node_version }}
+          cache: npm
+          cache-dependency-path: ${{ steps.project.outputs.web_root }}/package-lock.json
+
+      - name: Build and sync Capacitor Android assets
+        if: steps.project.outputs.type == 'capacitor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$WEB_ROOT"
+          npm ci
+          # Projects can define their native build mode (e.g. Vite dist-native).
+          # Restrict the mobile script shortcut to Android-only cap sync.
+          if node -e 'process.exit(/(?:^|&&)\s*(?:npx\s+)?cap sync\s*$/.test(require("./package.json").scripts?.mobile || "") ? 0 : 1)'; then
+            npm run mobile -- android
+          elif node -e 'process.exit(require("./package.json").scripts?.["build:native"] ? 0 : 1)'; then
+            npm run build:native
+            npx --no-install cap sync android
+          else
+            npm run build
+            npx --no-install cap sync android
+          fi
+          test -s android/app/src/main/assets/public/index.html || {
+            echo '::error::Capacitor did not sync a usable web entry point to Android.'
+            exit 1
+          }
+          # Capacitor projects often define compileSdkVersion in variables.gradle.
+          SDK_VERSION="$(sed -nE 's/^[[:space:]]*compileSdkVersion[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/p' android/variables.gradle 2>/dev/null | head -n1 || true)"
+          if [ -n "$SDK_VERSION" ]; then
+            sdkmanager "platforms;android-$SDK_VERSION" >/dev/null
+          fi
 
       - name: Setup Flutter
         if: steps.project.outputs.type == 'flutter'
@@ -175,6 +212,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
             PROJECT_NAME="$(sed -n 's/^name:[[:space:]]*//p' pubspec.yaml | head -n1 | tr '-' '_')"
             ORG_ARGS=()
@@ -199,7 +237,7 @@ jobs:
           fi
 
       - name: Setup standalone Gradle
-        if: steps.project.outputs.type == 'gradle-system'
+        if: steps.project.outputs.type == 'gradle-system' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'false')
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: ${{ steps.project.outputs.gradle_version }}
@@ -209,7 +247,7 @@ jobs:
         run: |
           set -euo pipefail
           NDK_SEARCH_ROOT="$PROJECT_ROOT"
-          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then NDK_SEARCH_ROOT='android'; fi
+          if [ "${{ steps.project.outputs.type }}" = 'flutter' ]; then NDK_SEARCH_ROOT="$PROJECT_ROOT/android"; fi
           NDK_VERSION="$(grep -RhoE 'ndkVersion[[:space:]]*=?[[:space:]]*["'\''][0-9.]+["'\'']' "$NDK_SEARCH_ROOT" --include='*.gradle' --include='*.gradle.kts' 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' || true)"
           if [ -z "$NDK_VERSION" ] && find "$NDK_SEARCH_ROOT" -name CMakeLists.txt -print -quit | grep -q .; then
             NDK_VERSION='28.2.13676358'
@@ -221,12 +259,22 @@ jobs:
             echo 'No explicit/native NDK requirement detected.'
           fi
 
+      - name: Install Android Rust targets when needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Rust-backed apps may keep their Cargo manifest outside the Gradle root.
+          if find . -type d \( -name .git -o -name node_modules -o -name target -o -name build -o -name .firebase_builder_detector \) -prune -o -type f -name Cargo.toml -print -quit | grep -q .; then
+            rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          fi
+
       - name: Run Flutter tests
         if: steps.project.outputs.type == 'flutter'
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           flutter pub get
           flutter test
 
@@ -235,11 +283,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd "$PROJECT_ROOT"
           flutter pub get
           flutter build apk --debug
 
       - name: Build Android debug APK with Gradle wrapper
-        if: steps.project.outputs.type == 'gradle-wrapper'
+        if: steps.project.outputs.type == 'gradle-wrapper' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'true')
         shell: bash
         run: |
           set -euo pipefail
@@ -247,7 +296,7 @@ jobs:
           (cd "$PROJECT_ROOT" && ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace)
 
       - name: Build Android debug APK with standalone Gradle
-        if: steps.project.outputs.type == 'gradle-system'
+        if: steps.project.outputs.type == 'gradle-system' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'false')
         shell: bash
         run: |
           set -euo pipefail
@@ -258,8 +307,8 @@ jobs:
         run: |
           set -euo pipefail
           APK=""
-          if [ -f build/app/outputs/flutter-apk/app-debug.apk ]; then
-            APK='build/app/outputs/flutter-apk/app-debug.apk'
+          if [ "${{ steps.project.outputs.type }}" = flutter ] && [ -f "$PROJECT_ROOT/build/app/outputs/flutter-apk/app-debug.apk" ]; then
+            APK="$PROJECT_ROOT/build/app/outputs/flutter-apk/app-debug.apk"
           else
             APK="$(find "$PROJECT_ROOT/app/build/outputs/apk" -type f -path '*/debug/*.apk' ! -name '*androidTest*' -printf '%s %p\n' | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           fi

@@ -9,22 +9,23 @@ Workflow: `.github/workflows/debug_create_app.yml`
 - `app` — repository name, for example `3dimageapp`
 - `owner` — repository owner, defaults to `Persie0`
 - `branch` — optional branch, tag, or SHA; empty uses the target repository default branch
-- `project_dir` — optional Gradle Android project subfolder; autodetected when omitted (for example `kotlin-android`)
+- `project_dir` — optional Flutter, Capacitor, or Gradle Android project subfolder; autodetected when omitted (for example `kotlin-android`)
 
 ## Supported Android project layouts
 
 The workflow detects and builds:
 
-- Flutter projects (`pubspec.yaml`)
+- Flutter projects (`pubspec.yaml`), including nested app roots
+- npm-based Capacitor Android projects with committed native project and package lock (e.g. `scienceworkout`): Node from `.nvmrc` or 24, JDK 21, native web build and Android sync before Gradle
 - Android projects with an `android/gradlew` wrapper
 - Android projects with a root `gradlew` wrapper
 - Android projects without a committed wrapper but with Gradle settings under `android/`
 - Android projects without a committed wrapper but with Gradle settings at repository root
 - Nested Gradle projects such as `SkipSilencePlayer/kotlin-android/` (including Kotlin and Gradle Kotlin DSL)
 
-For repositories containing multiple nested Gradle apps, provide `project_dir` explicitly. The reusable debug workflow supports the same `project_dir` input.
+For multiple nested apps, a unique directory matching the repository name is selected automatically (e.g. `apps/yoyilloall`). Otherwise provide `project_dir` explicitly. For Flutter/Capacitor projects use the app root or its `android/` directory. The reusable workflow retains its existing Gradle/Flutter detection.
 
-Native/CMake projects automatically install an NDK. The default native fallback is NDK `28.2.13676358` when a project does not declare an NDK version.
+Rust-backed projects automatically install Android Rust targets. Native/CMake projects automatically install an NDK. The default native fallback is NDK `28.2.13676358` when a project does not declare an NDK version.
 
 ## Release credentials
 
@@ -40,7 +41,7 @@ A token with repository read access only can checkout and build an app, but GitH
 For target commit `<sha>` the workflow:
 
 1. builds the debug APK;
-2. uploads an Actions artifact named `<app>-debug-<short-sha>` for 14 days;
+2. uploads an Actions artifact named `<app>-debug-<short-sha>` for 3 days;
 3. creates or updates target-repository prerelease `debug-<short-sha>`;
 4. uploads `<app>-debug.apk` to that Release.
 

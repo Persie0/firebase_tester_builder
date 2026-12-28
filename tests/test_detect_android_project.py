@@ -30,6 +30,61 @@ class AndroidProjectDetectorTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def test_capacitor_debug_project(self):
+        create_project(self.root, "android", kotlin=False)
+        (self.root / "package.json").write_text(
+            '{"dependencies":{"@capacitor/core":"9","@capacitor/android":"9"},'
+            '"devDependencies":{"@capacitor/cli":"9"}}'
+        )
+        (self.root / "capacitor.config.json").write_text('{"webDir":"dist-native"}')
+        (self.root / ".nvmrc").write_text("24\n")
+        for selected in ("", ".", "android"):
+            with self.subTest(selected=selected):
+                result = detector.detect(self.root, selected, mode="debug")
+                self.assertEqual(result["type"], "capacitor")
+                self.assertEqual(result["root"], "android")
+                self.assertEqual(result["web_root"], ".")
+                self.assertEqual(result["node_version"], "24")
+                self.assertEqual(result["has_wrapper"], "true")
+        self.assertEqual(detector.detect(self.root)["type"], "gradle-wrapper")
+
+    def test_capacitor_without_wrapper_nested(self):
+        create_project(self.root, "apps/demo/android", kotlin=False, wrapper=False)
+        web = self.root / "apps/demo"
+        (web / "package.json").write_text(
+            '{"dependencies":{"@capacitor/core":"9","@capacitor/android":"9","@capacitor/cli":"9"}}'
+        )
+        (web / "capacitor.config.ts").write_text("export default {}")
+        result = detector.detect(self.root, mode="debug")
+        self.assertEqual(result["type"], "capacitor")
+        self.assertEqual(result["web_root"], "apps/demo")
+        self.assertEqual(result["has_wrapper"], "false")
+        self.assertIn("gradle_version", result)
+
+    def test_nested_flutter_selected_and_detected(self):
+        for name in ("norwegian", "yoyilloall"):
+            create_project(self.root, f"apps/{name}/android")
+            (self.root / "apps" / name / "pubspec.yaml").write_text(f"name: {name}")
+        for selected in ("apps/yoyilloall", "apps/yoyilloall/android"):
+            result = detector.detect(self.root, selected, mode="debug")
+            self.assertEqual((result["type"], result["root"]), ("flutter", "apps/yoyilloall"))
+        result = detector.detect(self.root, mode="debug", app_name="yoyilloall")
+        self.assertEqual((result["type"], result["root"]), ("flutter", "apps/yoyilloall"))
+        with self.assertRaisesRegex(ValueError, "Multiple Android projects"):
+            detector.detect(self.root, mode="debug", app_name="other")
+
+    def test_explicit_generated_flutter_root(self):
+        root = self.root / "apps" / "demo"
+        root.mkdir(parents=True)
+        (root / "pubspec.yaml").write_text("name: demo")
+        self.assertEqual(detector.detect(self.root, "apps/demo", mode="debug")["type"], "flutter")
+
+    def test_unrelated_package_is_not_capacitor(self):
+        create_project(self.root, "android")
+        (self.root / "package.json").write_text('{"dependencies":{"react":"19"}}')
+        (self.root / "capacitor.config.json").write_text("{}")
+        self.assertEqual(detector.detect(self.root, mode="debug")["type"], "gradle-wrapper")
+
     def test_root_project(self):
         create_project(self.root, ".")
         result = detector.detect(self.root, mode="native-kotlin")

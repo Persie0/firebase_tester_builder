@@ -2,6 +2,7 @@
 """Locate an Android Gradle application within a mono-repository checkout."""
 
 import argparse
+import json
 import os
 import re
 import tomllib
@@ -84,8 +85,47 @@ def is_gradle_app(root: Path, require_kotlin: bool) -> bool:
     return True
 
 
-def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[str, str]:
+def is_capacitor_app(root: Path) -> bool:
+    if not any((root / f"capacitor.config.{ext}").is_file() for ext in ("json", "ts", "js")):
+        return False
+    if not is_gradle_app(root / "android", False):
+        return False
+    try:
+        package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    dependencies = {**package.get("devDependencies", {}), **package.get("dependencies", {})}
+    return all(name in dependencies for name in ("@capacitor/core", "@capacitor/android", "@capacitor/cli"))
+
+
+def debug_project(workspace: Path, project: Path) -> dict[str, str] | None:
+    # Explicit android/ selections should still build the owning web/Flutter app.
+    root = project.parent if project != workspace and project.name == "android" else project
+    if (root / "pubspec.yaml").is_file():
+        return {"type": "flutter", "root": str(root.relative_to(workspace)),
+                "has_wrapper": "false", "build_file": ""}
+    if is_capacitor_app(root):
+        android = root / "android"
+        build_file = next(android / "app" / name for name in ("build.gradle.kts", "build.gradle") if (android / "app" / name).is_file())
+        wrapper = (android / "gradlew").is_file()
+        version = (root / ".nvmrc").read_text().strip() if (root / ".nvmrc").is_file() else "24"
+        if not version or "\n" in version or "\r" in version:
+            raise ValueError("Invalid .nvmrc")
+        result = {"type": "capacitor", "root": str(android.relative_to(workspace)),
+                  "web_root": str(root.relative_to(workspace)), "node_version": version,
+                  "build_file": str(build_file.relative_to(workspace)), "has_wrapper": str(wrapper).lower()}
+        if not wrapper:
+            result["gradle_version"] = standalone_gradle_version(android)
+        return result
+    return None
+
+
+def detect(workspace: Path, project_dir: str = "", mode: str = "auto", app_name: str = "") -> dict[str, str]:
     workspace = workspace.resolve()
+    if mode == "debug" and not project_dir:
+        result = debug_project(workspace, workspace)
+        if result:
+            return result
     if mode == "auto" and not project_dir and (workspace / "pubspec.yaml").is_file():
         return {"type": "flutter", "root": ".", "has_wrapper": "false", "build_file": ""}
     if mode == "native-kotlin" and (workspace / "pubspec.yaml").is_file():
@@ -97,6 +137,10 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[s
         project = (workspace / project_dir).resolve()
         if not project.is_relative_to(workspace) or project == workspace and project_dir not in (".", "./"):
             raise ValueError("project_dir must stay within the checkout")
+        if mode == "debug":
+            special = debug_project(workspace, project)
+            if special:
+                return special
         if not is_gradle_app(project, require_kotlin):
             raise ValueError(f"No supported {'Kotlin ' if require_kotlin else ''}Android app at {project_dir!r}")
         candidates = [project]
@@ -115,6 +159,12 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[s
                 candidates = [path]
                 break
 
+    if mode == "debug" and len(candidates) > 1 and app_name:
+        matches = [p for p in candidates if p.name == app_name or (
+            p.name == "android" and p.parent.name == app_name)]
+        if len(matches) == 1:
+            candidates = matches
+
     if not candidates:
         raise ValueError("No Android Gradle app detected (settings.gradle[.kts] and app/build.gradle[.kts] required)")
     if len(candidates) > 1:
@@ -122,6 +172,10 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[s
         raise ValueError(f"Multiple Android projects found ({names}); set project_dir explicitly")
 
     root = candidates[0]
+    if mode == "debug":
+        special = debug_project(workspace, root)
+        if special:
+            return special
     build_file = next(root / "app" / name for name in ("build.gradle.kts", "build.gradle") if (root / "app" / name).is_file())
     wrapper = (root / "gradlew").is_file()
     result = {
@@ -138,12 +192,13 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto") -> dict[s
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-dir", default="", help="Optional relative Gradle project directory")
-    parser.add_argument("--mode", choices=("auto", "native-kotlin"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "native-kotlin", "debug"), default="auto")
+    parser.add_argument("--app-name", default="", help="Repository name for unambiguous nested debug apps")
     parser.add_argument("--github-output", help="Path to GITHUB_OUTPUT")
     parser.add_argument("--github-env", help="Path to GITHUB_ENV")
     args = parser.parse_args()
     try:
-        result = detect(Path.cwd(), args.project_dir, args.mode)
+        result = detect(Path.cwd(), args.project_dir, args.mode, args.app_name)
     except ValueError as exc:
         parser.exit(1, f"::error::{exc}\n")
 
@@ -157,6 +212,8 @@ def main() -> None:
             if result["build_file"]:
                 out.write(f"BUILD_FILE={result['build_file']}\n")
             out.write(f"HAS_WRAPPER={result['has_wrapper']}\n")
+            if "web_root" in result:
+                out.write(f"WEB_ROOT={result['web_root']}\n")
     print(f"Detected {result['type']} Android project at {result['root']}")
 
 
