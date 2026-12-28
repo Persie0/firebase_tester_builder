@@ -194,12 +194,6 @@ jobs:
             echo '::error::Capacitor did not sync a usable web entry point to Android.'
             exit 1
           }
-          # Capacitor projects often define compileSdkVersion in variables.gradle.
-          SDK_VERSION="$(sed -nE 's/^[[:space:]]*compileSdkVersion[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/p' android/variables.gradle 2>/dev/null | head -n1 || true)"
-          if [ -n "$SDK_VERSION" ]; then
-            sdkmanager "platforms;android-$SDK_VERSION" >/dev/null
-          fi
-
       - name: Setup Flutter
         if: steps.project.outputs.type == 'flutter'
         uses: subosito/flutter-action@v2
@@ -241,6 +235,34 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: ${{ steps.project.outputs.gradle_version }}
+
+      - name: Install requested Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$PROJECT_ROOT"
+          if [ "${{ steps.project.outputs.type }}" = flutter ]; then ROOT="$PROJECT_ROOT/android"; fi
+          BUILD="$ROOT/app/build.gradle"
+          if [ -f "$ROOT/app/build.gradle.kts" ]; then BUILD="$ROOT/app/build.gradle.kts"; fi
+          SDK_VERSION="$(grep -oP '(compileSdk|compileSdkVersion)\s*(=\s*)?\K[0-9]+' "$BUILD" 2>/dev/null | head -n1 || true)"
+          if [ -z "$SDK_VERSION" ]; then
+            SDK_VERSION="$(grep -oP 'release\s*\(\s*\K[0-9]+' "$BUILD" 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -z "$SDK_VERSION" ]; then
+            SDK_VERSION="$(sed -nE 's/^[[:space:]]*compileSdkVersion[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/p' "$ROOT/variables.gradle" 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -z "$SDK_VERSION" ]; then exit 0; fi
+          SDK_MINOR="$(grep -oP 'minorApiLevel\s*=\s*\K[0-9]+' "$BUILD" 2>/dev/null | head -n1 || true)"
+          SDK_PLATFORM="platforms;android-$SDK_VERSION"
+          if [ -n "$SDK_MINOR" ]; then
+            SDK_PLATFORM="$SDK_PLATFORM.$SDK_MINOR"
+          elif [ "$SDK_VERSION" = 37 ]; then
+            SDK_PLATFORM="platforms;android-37.0"
+          fi
+          if [ "$SDK_VERSION" = 37 ]; then
+            sdkmanager 'build-tools;37.0.0' >/dev/null || sdkmanager --channel=3 'build-tools;37.0.0' >/dev/null
+          fi
+          sdkmanager "$SDK_PLATFORM" >/dev/null || sdkmanager --channel=3 "$SDK_PLATFORM" >/dev/null
 
       - name: Install requested NDK
         shell: bash

@@ -1,0 +1,3 @@
+app=scienceworkout
+owner=Persie0
+requested_sha=f5de59756a9ff588170bc6b78fcf4acf69922ff4
