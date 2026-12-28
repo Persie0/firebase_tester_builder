@@ -46,6 +46,7 @@ class AndroidProjectDetectorTest(unittest.TestCase):
                 self.assertEqual(result["web_root"], ".")
                 self.assertEqual(result["node_version"], "24")
                 self.assertEqual(result["has_wrapper"], "true")
+                self.assertEqual(result["java_version"], "21")
         self.assertEqual(detector.detect(self.root)["type"], "gradle-wrapper")
 
     def test_capacitor_without_wrapper_nested(self):
@@ -123,6 +124,52 @@ class AndroidProjectDetectorTest(unittest.TestCase):
         project = create_project(self.root, "android", wrapper=False)
         (project / "build.gradle").write_text("classpath 'com.android.tools.build:gradle:9.0.1'")
         self.assertEqual(detector.detect(self.root)["gradle_version"], "9.9.4")
+
+    def test_java_version_from_exact_wrapper(self):
+        project = create_project(self.root, ".")
+        props = project / "gradle" / "wrapper" / "gradle-wrapper.properties"
+        props.parent.mkdir(parents=True)
+        for version, java in (
+            ("7.6.4", "17"), ("8.4", "17"), ("8.5", "21"),
+            ("8.14.9", "21"), ("9.9.4", "21"),
+        ):
+            with self.subTest(version=version):
+                props.write_text(
+                    f"distributionUrl=https\\://services.gradle.org/distributions/gradle-{version}-bin.zip\n"
+                )
+                self.assertEqual(detector.detect(self.root)["java_version"], java)
+
+    def test_unknown_wrapper_keeps_java_17(self):
+        project = create_project(self.root, ".")
+        self.assertEqual(detector.detect(self.root)["java_version"], "17")
+        props = project / "gradle" / "wrapper" / "gradle-wrapper.properties"
+        props.parent.mkdir(parents=True)
+        props.write_text("distributionUrl=https://example.invalid/custom.zip\n")
+        self.assertEqual(detector.detect(self.root)["java_version"], "17")
+
+    def test_standalone_gradle_uses_java_21(self):
+        project = create_project(self.root, ".", wrapper=False)
+        (project / "build.gradle.kts").write_text(
+            'plugins { id("com.android.application") version "9.5.3" apply false }'
+        )
+        result = detector.detect(self.root, mode="native-kotlin")
+        self.assertEqual(result["gradle_version"], "9.9.4")
+        self.assertEqual(result["java_version"], "21")
+
+    def test_flutter_uses_java_21_when_generated(self):
+        (self.root / "pubspec.yaml").write_text("name: demo")
+        for mode in ("auto", "debug"):
+            self.assertEqual(detector.detect(self.root, mode=mode)["java_version"], "21")
+
+    def test_flutter_existing_lower_wrapper_keeps_java_17(self):
+        (self.root / "pubspec.yaml").write_text("name: demo")
+        project = create_project(self.root, "android")
+        props = project / "gradle" / "wrapper" / "gradle-wrapper.properties"
+        props.parent.mkdir(parents=True)
+        props.write_text("distributionUrl=https://services.gradle.org/distributions/gradle-8.4-all.zip\n")
+        self.assertEqual(detector.detect(self.root, mode="debug")["java_version"], "17")
+        props.write_text("distributionUrl=https://services.gradle.org/distributions/gradle-9.9.4-all.zip\n")
+        self.assertEqual(detector.detect(self.root, mode="auto")["java_version"], "21")
 
     def test_skip_silence_player_layout(self):
         create_project(self.root, "kotlin-android")

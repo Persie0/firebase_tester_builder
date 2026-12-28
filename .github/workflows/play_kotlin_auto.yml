@@ -135,11 +135,6 @@ jobs:
             .github/scripts/verify_r8_min_scores.py
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-java@v6.3.0
-        with:
-          distribution: temurin
-          java-version: ${{ inputs.app == 'SkipSilencePlayer' && '21' || '17' }}
-
       - name: Checkout Android project detector
         uses: actions/checkout@v7.0.1
         with:
@@ -166,6 +161,11 @@ jobs:
             --project-dir "${SELECTED_PROJECT_DIR:-}" \
             --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
           echo "root=$(sed -n 's/^PROJECT_ROOT=//p' "$GITHUB_ENV" | tail -n1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.project.outputs.java_version || (inputs.app == 'SkipSilencePlayer' && '21' || '17') }}
 
       # Match the Flutter release workflows: use the current legal content at
       # release time, not the possibly outdated copy committed in each app.

@@ -58,19 +58,6 @@ jobs:
           sudo rm -rf /usr/local/lib/android/sdk/cmake || true
           df -h /
 
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          # The command-line tools are installed by setup-android itself.
-          # Installing the legacy "tools" package also pulls the emulator and
-          # consumes gigabytes that a headless APK build never uses.
-          packages: platform-tools
-
       - name: Checkout Android project detector
         uses: actions/checkout@v7
         with:
@@ -93,6 +80,19 @@ jobs:
           python3 .firebase_builder_detector/.github/scripts/detect_android_project.py \
             --project-dir "${SELECTED_PROJECT_DIR:-}" \
             --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.project.outputs.java_version || '17' }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # The command-line tools are installed by setup-android itself.
+          # Installing the legacy "tools" package also pulls the emulator and
+          # consumes gigabytes that a headless APK build never uses.
+          packages: platform-tools
 
       - name: Setup Flutter
         if: steps.project.outputs.type == 'flutter'

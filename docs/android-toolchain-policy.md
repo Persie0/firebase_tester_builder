@@ -12,6 +12,14 @@ application first. Dynamic values such as `flutter.ndkVersion` remain under
 Gradle/Flutter control, not a heuristic override; existing unpinned fallbacks
 are retained. The pin scanner does not evaluate arbitrary Gradle scripts.
 
+The shared debug and native Play runners use Java 21 for Gradle 8.5+ (including
+standalone Gradle selected by the detector), preserving Java 17 for older or
+unrecognized wrapper distributions. Generated Flutter projects and the
+existing Capacitor build path use Java 21. This supports SDK 36 Robolectric
+tests that require Java 21 without forcing it on older Gradle wrappers.
+Explicit Godot engine toolchain Java 17 remains unchanged.
+
+
 ## Godot Android export templates
 
 The stable Godot 4.8 official export template is tied to AGP **8.13.2**,
