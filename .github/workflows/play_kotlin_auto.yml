@@ -385,9 +385,10 @@ jobs:
 
           NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$PROJECT_ROOT")"
           if [ -n "$NDK_VERSIONS" ]; then
-            while IFS= read -r NDK_VERSION; do
+            mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
+            for NDK_VERSION in "${NDK_PINS[@]}"; do
               sdkmanager "ndk;$NDK_VERSION" >/dev/null
-            done <<< "$NDK_VERSIONS"
+            done
             NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"
             echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           fi

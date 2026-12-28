@@ -149,10 +149,11 @@ jobs:
             NDK_VERSIONS='28.2.13676358'
           fi
           if [ -n "$NDK_VERSIONS" ]; then
-            while IFS= read -r NDK_VERSION; do
+            mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
+            for NDK_VERSION in "${NDK_PINS[@]}"; do
               echo "Installing NDK $NDK_VERSION"
               sdkmanager "ndk;$NDK_VERSION" >/dev/null
-            done <<< "$NDK_VERSIONS"
+            done
           else
             echo 'No explicit/native NDK requirement detected.'
           fi

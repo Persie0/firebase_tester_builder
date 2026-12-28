@@ -123,9 +123,10 @@ jobs:
           set -euo pipefail
           NDK_VERSIONS="$(python3 .firebase_builder/.github/scripts/detect_android_ndk.py --root kotlin-android)"
           if [ -n "$NDK_VERSIONS" ]; then
-            while IFS= read -r NDK_VERSION; do
+            mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
+            for NDK_VERSION in "${NDK_PINS[@]}"; do
               sdkmanager "ndk;$NDK_VERSION" >/dev/null
-            done <<< "$NDK_VERSIONS"
+            done
           fi
 
       - name: Configure Skip Silence native debug symbols
@@ -313,9 +314,10 @@ jobs:
             # Flutter's default remains independent of explicit app overrides.
             NDK_VERSIONS=29.0.14206865
           fi
-          while IFS= read -r NDK_VERSION; do
-            sdkmanager "ndk;${NDK_VERSION}" --sdk_root="$ANDROID_SDK_ROOT"
-          done <<< "$NDK_VERSIONS"
+          mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
+          for NDK_VERSION in "${NDK_PINS[@]}"; do
+            echo y | sdkmanager "ndk;${NDK_VERSION}" --sdk_root="$ANDROID_SDK_ROOT"
+          done
           NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
