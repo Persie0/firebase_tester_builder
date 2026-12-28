@@ -75,6 +75,36 @@ def standalone_gradle_version(root: Path) -> str:
     return AGP_GRADLE_VERSIONS.get(plugin_version, DEFAULT_GRADLE_VERSION)
 
 
+def java_for_gradle(version: str) -> str:
+    """Gradle 8.5 is the first stable release that can run on JDK 21.
+
+    https://docs.gradle.org/current/userguide/compatibility.html#java
+    Unknown/older wrappers retain the previous Java 17 runner policy.
+    """
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?", version)
+    return "21" if match and tuple(map(int, match.groups())) >= (8, 5) else "17"
+
+
+def wrapper_java_version(root: Path) -> str:
+    path = root / "gradle" / "wrapper" / "gradle-wrapper.properties"
+    if not path.is_file():
+        return "17"
+    matches = re.findall(
+        r"(?m)^\s*distributionUrl\s*=.*?/gradle-(\d+\.\d+(?:\.\d+)?)-(?:bin|all)\.zip\s*$",
+        path.read_text(encoding="utf-8"),
+    )
+    return java_for_gradle(matches[0]) if len(matches) == 1 else "17"
+
+
+def flutter_project(workspace: Path, root: Path) -> dict[str, str]:
+    android = root / "android"
+    # Latest stable Flutter generates a modern wrapper. If the repository
+    # already supplies one, honor that exact wrapper's runtime requirement.
+    java_version = wrapper_java_version(android) if (android / "gradlew").is_file() else "21"
+    return {"type": "flutter", "root": str(root.relative_to(workspace)),
+            "has_wrapper": "false", "build_file": "", "java_version": java_version}
+
+
 def is_gradle_app(root: Path, require_kotlin: bool) -> bool:
     if not any((root / name).is_file() for name in ("settings.gradle", "settings.gradle.kts")):
         return False
@@ -102,8 +132,7 @@ def debug_project(workspace: Path, project: Path) -> dict[str, str] | None:
     # Explicit android/ selections should still build the owning web/Flutter app.
     root = project.parent if project != workspace and project.name == "android" else project
     if (root / "pubspec.yaml").is_file():
-        return {"type": "flutter", "root": str(root.relative_to(workspace)),
-                "has_wrapper": "false", "build_file": ""}
+        return flutter_project(workspace, root)
     if is_capacitor_app(root):
         android = root / "android"
         build_file = next(android / "app" / name for name in ("build.gradle.kts", "build.gradle") if (android / "app" / name).is_file())
@@ -113,7 +142,8 @@ def debug_project(workspace: Path, project: Path) -> dict[str, str] | None:
             raise ValueError("Invalid .nvmrc")
         result = {"type": "capacitor", "root": str(android.relative_to(workspace)),
                   "web_root": str(root.relative_to(workspace)), "node_version": version,
-                  "build_file": str(build_file.relative_to(workspace)), "has_wrapper": str(wrapper).lower()}
+                  "build_file": str(build_file.relative_to(workspace)), "has_wrapper": str(wrapper).lower(),
+                  "java_version": "21"}
         if not wrapper:
             result["gradle_version"] = standalone_gradle_version(android)
         return result
@@ -127,7 +157,7 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto", app_name:
         if result:
             return result
     if mode == "auto" and not project_dir and (workspace / "pubspec.yaml").is_file():
-        return {"type": "flutter", "root": ".", "has_wrapper": "false", "build_file": ""}
+        return flutter_project(workspace, workspace)
     if mode == "native-kotlin" and (workspace / "pubspec.yaml").is_file():
         raise ValueError("Flutter projects must use the Flutter workflow, not Kotlin Play automation")
 
@@ -186,6 +216,9 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto", app_name:
     }
     if not wrapper:
         result["gradle_version"] = standalone_gradle_version(root)
+        result["java_version"] = java_for_gradle(result["gradle_version"])
+    else:
+        result["java_version"] = wrapper_java_version(root)
     return result
 
 

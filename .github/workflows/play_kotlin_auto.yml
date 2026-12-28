@@ -135,11 +135,6 @@ jobs:
             .github/scripts/verify_r8_min_scores.py
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-java@v6.3.0
-        with:
-          distribution: temurin
-          java-version: ${{ inputs.app == 'SkipSilencePlayer' && '21' || '17' }}
-
       - name: Checkout Android project detector
         uses: actions/checkout@v7.0.1
         with:
@@ -149,6 +144,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/detect_android_project.py
+            .github/scripts/detect_android_ndk.py
             .github/scripts/play_native_symbols.py
             .github/scripts/publish_play.py
           sparse-checkout-cone-mode: false
@@ -165,6 +161,11 @@ jobs:
             --project-dir "${SELECTED_PROJECT_DIR:-}" \
             --github-output "$GITHUB_OUTPUT" --github-env "$GITHUB_ENV"
           echo "root=$(sed -n 's/^PROJECT_ROOT=//p' "$GITHUB_ENV" | tail -n1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.project.outputs.java_version || (inputs.app == 'SkipSilencePlayer' && '21' || '17') }}
 
       # Match the Flutter release workflows: use the current legal content at
       # release time, not the possibly outdated copy committed in each app.
@@ -382,9 +383,13 @@ jobs:
             fi
           fi
 
-          NDK_VERSION="$(grep -RhoE 'ndkVersion[[:space:]]*=?[[:space:]]*["'\''][0-9.]+["'\'']' "$PROJECT_ROOT" --include='*.gradle' --include='*.gradle.kts' 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' || true)"
-          if [ -n "$NDK_VERSION" ]; then
-            sdkmanager "ndk;$NDK_VERSION" >/dev/null
+          NDK_VERSIONS="$(python3 .firebase_builder_detector/.github/scripts/detect_android_ndk.py --root "$PROJECT_ROOT")"
+          if [ -n "$NDK_VERSIONS" ]; then
+            mapfile -t NDK_PINS <<< "$NDK_VERSIONS"
+            for NDK_VERSION in "${NDK_PINS[@]}"; do
+              sdkmanager "ndk;$NDK_VERSION" >/dev/null
+            done
+            NDK_VERSION="${NDK_VERSIONS%%$'\n'*}"
             echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           fi
 
