@@ -9,31 +9,31 @@ on:
         required: true
         type: choice
         options:
-          - noise_remover
-          - vitamindtracker
-          - image_enhancer
-          - face_scanner
-          - resistor_scanner
-          - surebets_calculator
-          - resistor-calc
-          - hanzi_hero
-          - Memory_Palace_Builder
-          - recorder_noise_remove
-          - skratch_clone
-          - toiletcompass
           - equilibrium
-          - image_compressor
-          - QR-Code-Scanner
-          - live_noise_cancelling
-          - pareader
-          - secret_audio_message
-          - screendetector
-          - norwegian_yoyillo
-          - ImagePdfScaler
-          - uniminder
-          - stem
+          - face_scanner
           - filerepairapp
+          - hanzi_hero
+          - image_compressor
+          - image_enhancer
+          - ImagePdfScaler
+          - live_noise_cancelling
+          - Memory_Palace_Builder
+          - noise_remover
+          - norwegian_yoyillo
+          - pareader
+          - QR-Code-Scanner
+          - recorder_noise_remove
+          - resistor-calc
+          - resistor_scanner
+          - screendetector
+          - secret_audio_message
           - SkipSilencePlayer
+          - skratch_clone
+          - stem
+          - surebets_calculator
+          - toiletcompass
+          - uniminder
+          - vitamindtracker
         default: noise_remover
       build_apk:
         description: 'Build Universal APK (Telegram upload disabled)'

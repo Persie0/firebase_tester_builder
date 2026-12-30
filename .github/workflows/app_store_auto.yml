@@ -9,22 +9,22 @@ on:
         required: true
         type: choice
         options:
-          - noise_remover
-          - vitamindtracker
-          - image_enhancer
+          - equilibrium
           - face_scanner
+          - hanzi_hero
+          - image_compressor
+          - image_enhancer
+          - Memory_Palace_Builder
+          - noise_remover
+          - norwegian_yoyillo
+          - recorder_noise_remove
+          - resistor-calc
           - resistor_scanner
           - root_detection_app
-          - surebets_calculator
-          - resistor-calc
-          - hanzi_hero
-          - Memory_Palace_Builder
-          - recorder_noise_remove
           - skratch_clone
+          - surebets_calculator
           - toiletcompass
-          - equilibrium
-          - image_compressor
-          - norwegian_yoyillo
+          - vitamindtracker
         default: noise_remover
       upload_to_testflight:
         description: 'Upload the signed IPA to TestFlight'
