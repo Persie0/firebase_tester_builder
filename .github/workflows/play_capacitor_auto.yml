@@ -1,0 +1,301 @@
+name: Capacitor Play Store Automation
+run-name: Deploy Capacitor ${{ inputs.app }}${{ inputs.branch != '' && format(' ({0})', inputs.branch) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'Choose which Capacitor app to build and deploy'
+        type: choice
+        required: true
+        options:
+          - signlanguage
+          - scienceworkout
+          - dartcounter
+          - biblestories
+        default: signlanguage
+      branch:
+        description: 'Branch/tag/SHA to build; empty uses default branch'
+        type: string
+        required: false
+        default: ''
+      publish_to_play:
+        description: 'Upload signed AAB to Google Play; otherwise build artifact only'
+        type: boolean
+        default: true
+      play_track:
+        description: 'Google Play testing target'
+        type: choice
+        options: [internal, internalsharing]
+        default: internal
+      version_code:
+        description: 'Optional positive versionCode, normally chosen automatically'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+concurrency:
+  group: capacitor-play-release-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout release builder
+        uses: actions/checkout@v7.0.1
+        with:
+          path: builder
+          persist-credentials: false
+      - name: Resolve registered app
+        id: target
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          python3 builder/.github/scripts/capacitor_release.py resolve-app \
+            --registry builder/capacitor/apps.json --app "$APP" --github-output "$GITHUB_OUTPUT"
+      - name: Checkout selected Capacitor project
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ steps.target.outputs.repository }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN || github.token }}
+          ref: ${{ inputs.branch }}
+          path: app
+          persist-credentials: false
+      - name: Set build paths and Node version
+        id: paths
+        env:
+          PROJECT_DIR: ${{ steps.target.outputs.project_dir }}
+          PACKAGE_NAME: ${{ steps.target.outputs.package }}
+          APP: ${{ inputs.app }}
+        run: |
+          set -euo pipefail
+          web=$(realpath "app/$PROJECT_DIR")
+          case "$web/" in "$GITHUB_WORKSPACE/app/"*) ;; *) exit 1 ;; esac
+          test -s "$web/package.json" && test -s "$web/package-lock.json"
+          node_version=24
+          if [[ -f "$web/.nvmrc" ]]; then node_version=$(cat "$web/.nvmrc"); fi
+          [[ "$node_version" =~ ^[v]?[0-9]+(\.[0-9]+){0,2}$ ]] || { echo '::error::Invalid Node version'; exit 1; }
+          echo "node_version=$node_version" >> "$GITHUB_OUTPUT"
+          {
+            echo "WEB_ROOT=$web"
+            echo "ANDROID_ROOT=$web/android"
+            echo "PACKAGE_NAME=$PACKAGE_NAME"
+            echo "APP=$APP"
+            echo "AAB_PATH=$RUNNER_TEMP/capacitor-output/$APP.aab"
+          } >> "$GITHUB_ENV"
+          echo "Source commit: $(git -C app rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Setup Node for Capacitor
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.paths.outputs.node_version }}
+          cache: npm
+          cache-dependency-path: app/${{ steps.target.outputs.project_dir }}/package-lock.json
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
+      - name: Install npm dependencies and build/sync Android assets
+        env:
+          GENERATED: ${{ steps.target.outputs.generated }}
+        run: |
+          set -euo pipefail
+          cd "$WEB_ROOT"
+          npm ci
+          # Like the Godot releaser, run the registered project's headless checks.
+          case "$APP" in
+            signlanguage) npm run test:motion ;;
+            scienceworkout) npm run test:pose ;;
+            dartcounter|biblestories) npm test ;;
+            *) echo '::error::No registered test policy'; exit 1 ;;
+          esac
+          if [[ "$GENERATED" == true ]]; then
+            bash "$GITHUB_WORKSPACE/builder/.github/scripts/build_capacitor_android.sh" generated
+            if [[ "$APP" == biblestories ]]; then
+              node "$GITHUB_WORKSPACE/builder/.github/scripts/brand_biblestories_android.cjs"
+            fi
+          else
+            bash "$GITHUB_WORKSPACE/builder/.github/scripts/build_capacitor_android.sh"
+          fi
+      - name: Detect synced Capacitor Android project
+        id: project
+        env:
+          PROJECT_DIR: ${{ steps.target.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+          cd app
+          python3 "$GITHUB_WORKSPACE/builder/.github/scripts/detect_android_project.py" \
+            --mode debug --project-dir "$PROJECT_DIR" --github-output "$GITHUB_OUTPUT"
+      - name: Require detected Capacitor project
+        env:
+          TYPE: ${{ steps.project.outputs.type }}
+        run: test "$TYPE" = capacitor
+      - name: Setup standalone Gradle if no wrapper
+        if: steps.project.outputs.has_wrapper == 'false'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ steps.project.outputs.gradle_version }}
+      - name: Install requested Android SDK and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD="$ANDROID_ROOT/app/build.gradle"
+          if [[ -f "$ANDROID_ROOT/app/build.gradle.kts" ]]; then BUILD="$ANDROID_ROOT/app/build.gradle.kts"; fi
+          SDK_VERSION="$(grep -oP '(compileSdk|compileSdkVersion)\s*(=\s*)?\K[0-9]+' "$BUILD" | head -n1 || true)"
+          if [[ -z "$SDK_VERSION" ]]; then
+            SDK_VERSION="$(sed -nE 's/^[[:space:]]*compileSdkVersion[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/p' "$ANDROID_ROOT/variables.gradle" | head -n1)"
+          fi
+          [[ "$SDK_VERSION" =~ ^[0-9]+$ ]]
+          SDK_PLATFORM="platforms;android-$SDK_VERSION"
+          if [[ "$SDK_VERSION" = 37 ]]; then
+            SDK_PLATFORM="platforms;android-37.0"
+            sdkmanager 'build-tools;37.0.0' >/dev/null || sdkmanager --channel=3 'build-tools;37.0.0' >/dev/null
+          fi
+          sdkmanager "$SDK_PLATFORM" >/dev/null || sdkmanager --channel=3 "$SDK_PLATFORM" >/dev/null
+          NDK_VERSIONS="$(python3 builder/.github/scripts/detect_android_ndk.py --root "$ANDROID_ROOT")"
+          if [[ -n "$NDK_VERSIONS" ]]; then
+            while IFS= read -r NDK_VERSION; do sdkmanager "ndk;$NDK_VERSION" >/dev/null; done <<< "$NDK_VERSIONS"
+          fi
+      - name: Install shared Play API helper
+        if: inputs.publish_to_play
+        run: python3 -m pip install --quiet google-auth requests google-api-python-client==2.204.1
+      - name: Configure validated release version
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ inputs.publish_to_play && secrets.SERVICE_ACCOUNT_JSON || '' }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+          OVERRIDE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          python3 builder/.github/scripts/capacitor_release.py configure \
+            --project "$WEB_ROOT" --package "$PACKAGE_NAME" --override "$OVERRIDE" \
+            --github-env "$GITHUB_ENV" "${args[@]}"
+          BUILD="$ANDROID_ROOT/app/build.gradle"
+          if [[ -f "$ANDROID_ROOT/app/build.gradle.kts" ]]; then BUILD="$ANDROID_ROOT/app/build.gradle.kts"; fi
+          python3 builder/.github/scripts/play_native_symbols.py configure "$BUILD"
+      - name: Build unsigned release AAB
+        run: |
+          set -euo pipefail
+          cd "$ANDROID_ROOT"
+          if [[ -f gradlew ]]; then chmod +x gradlew; ./gradlew --no-daemon :app:bundleRelease
+          else gradle --no-daemon :app:bundleRelease; fi
+          mkdir -p "$(dirname "$AAB_PATH")"
+          mapfile -t bundles < <(find app/build/outputs/bundle/release -maxdepth 1 -type f -name '*.aab')
+          [[ "${#bundles[@]}" == 1 ]] && test -s "${bundles[0]}"
+          cp "${bundles[0]}" "$AAB_PATH"
+          python3 - <<'PYTHON'
+          import os, re, zipfile
+          with zipfile.ZipFile(os.environ["AAB_PATH"]) as z:
+              if any(re.match(r"^META-INF/[^/]+\.(SF|RSA|DSA|EC)$", n, re.I) for n in z.namelist()):
+                  raise SystemExit("Expected an unsigned bundle; refusing to add a second release signer")
+          PYTHON
+
+      # Use the same upload identity as the Kotlin builder, without copying it into the app.
+      - name: Checkout shared Kotlin signing identity
+        if: steps.target.outputs.signing == 'shared-kotlin'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: Persie0/Audiobooster
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN || github.token }}
+          path: .capacitor-signing
+          sparse-checkout: |
+            app/key.jks
+            key.properties
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Sign release AAB and verify upload certificate
+        env:
+          SIGNING_PROFILE: ${{ steps.target.outputs.signing }}
+          SHARED_STORE_PASSWORD: ${{ steps.target.outputs.signing == 'shared-kotlin' && secrets.STORE_PASSWORD || '' }}
+          SHARED_KEY_PASSWORD: ${{ steps.target.outputs.signing == 'shared-kotlin' && secrets.KEY_PASSWORD || '' }}
+          UPLOAD_KEYSTORE: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_KEYSTORE_BASE64', steps.target.outputs.secret_prefix)] || '' }}
+          UPLOAD_ALIAS: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_KEY_ALIAS', steps.target.outputs.secret_prefix)] || '' }}
+          UPLOAD_PASSWORD: ${{ steps.target.outputs.signing == 'dedicated' && secrets[format('{0}_UPLOAD_PASSWORD', steps.target.outputs.secret_prefix)] || '' }}
+          PUBLISH: ${{ inputs.publish_to_play }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/capacitor-upload.keystore"
+          trap 'rm -f "$key"; rm -rf "$GITHUB_WORKSPACE/.capacitor-signing"' EXIT
+          if [[ "$SIGNING_PROFILE" == shared-kotlin ]]; then
+            # Match the existing Kotlin release workflow's key.properties contract.
+            grep -Fxq 'storeFile=./key.jks' .capacitor-signing/key.properties
+            grep -Fxq 'keyAlias=key' .capacitor-signing/key.properties
+            test -s .capacitor-signing/app/key.jks
+            cp .capacitor-signing/app/key.jks "$key"
+            alias=key
+            export SIGNING_STORE_PASSWORD="$SHARED_STORE_PASSWORD"
+            export SIGNING_KEY_PASSWORD="$SHARED_KEY_PASSWORD"
+          else
+            if [[ -z "$UPLOAD_KEYSTORE" && -z "$UPLOAD_ALIAS" && -z "$UPLOAD_PASSWORD" && "$PUBLISH" != true ]]; then
+              echo 'SIGNING_ENABLED=false' >> "$GITHUB_ENV"
+              echo '::notice::No dedicated upload identity configured. Building an unsigned validation AAB (not for Play upload).'
+              exit 0
+            fi
+            test -n "$UPLOAD_KEYSTORE" && test -n "$UPLOAD_ALIAS" && test -n "$UPLOAD_PASSWORD" || {
+              echo '::error::Incomplete dedicated upload signing identity.'; exit 1;
+            }
+            printf '%s' "$UPLOAD_KEYSTORE" | base64 --decode > "$key"
+            alias="$UPLOAD_ALIAS"
+            export SIGNING_STORE_PASSWORD="$UPLOAD_PASSWORD"
+            export SIGNING_KEY_PASSWORD="$UPLOAD_PASSWORD"
+          fi
+          test -n "$SIGNING_STORE_PASSWORD" && test -n "$SIGNING_KEY_PASSWORD" || {
+            echo '::error::Missing upload signing passwords.'; exit 1;
+          }
+          # AABs use JAR signatures; sign after export so separate store/key passwords work.
+          expected=$(keytool -exportcert -alias "$alias" -keystore "$key" -storepass:env SIGNING_STORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          jarsigner -keystore "$key" -storepass:env SIGNING_STORE_PASSWORD -keypass:env SIGNING_KEY_PASSWORD "$AAB_PATH" "$alias"
+          jarsigner -verify "$AAB_PATH" > "$RUNNER_TEMP/signature-check.txt"
+          grep -q 'jar verified\.' "$RUNNER_TEMP/signature-check.txt"
+          if grep -qi 'unsigned entries' "$RUNNER_TEMP/signature-check.txt"; then
+            echo '::error::AAB contains unsigned entries.'; exit 1
+          fi
+          actual=$(keytool -printcert -jarfile "$AAB_PATH" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$expected" || { echo '::error::AAB signer does not match configured upload key.'; exit 1; }
+          echo 'AAB upload certificate verified.'
+          echo 'SIGNING_ENABLED=true' >> "$GITHUB_ENV"
+
+      - name: Verify AAB using pinned bundletool
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/bundletool.jar"
+          curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$jar"
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $jar" | sha256sum --check
+          java -jar "$jar" validate --bundle="$AAB_PATH"
+          java -jar "$jar" dump manifest --bundle="$AAB_PATH" > "$RUNNER_TEMP/capacitor-manifest.xml"
+          python3 builder/.github/scripts/capacitor_release.py verify \
+            --bundle "$AAB_PATH" --manifest "$RUNNER_TEMP/capacitor-manifest.xml" \
+            --package "$PACKAGE_NAME" --code "$BUILD_NUMBER" --name "$BUILD_NAME"
+          python3 builder/.github/scripts/play_native_symbols.py inspect "$AAB_PATH" "$ANDROID_ROOT/app/build"
+          echo "Bundle: $PACKAGE_NAME ($BUILD_NUMBER), signed=$SIGNING_ENABLED" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: capacitor-${{ inputs.app }}-${{ env.BUILD_NUMBER }}-${{ env.SIGNING_ENABLED == 'true' && 'signed' || 'UNSIGNED-validation-only' }}
+          path: ${{ env.AAB_PATH }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish signed bundle to Play
+        if: inputs.publish_to_play && env.SIGNING_ENABLED == 'true'
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ inputs.play_track }}
+        run: |
+          python3 builder/.github/scripts/publish_play.py \
+            --package "$PACKAGE_NAME" --bundle "$AAB_PATH" --track "$PLAY_TRACK"
+      - name: Remove temporary upload key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/capacitor-upload.keystore"
+          rm -rf "$GITHUB_WORKSPACE/.capacitor-signing"
