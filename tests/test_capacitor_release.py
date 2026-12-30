@@ -28,7 +28,7 @@ class CapacitorReleaseTest(unittest.TestCase):
         inputs=workflow[True]['workflow_dispatch']['inputs']
         self.assertEqual(list(apps),inputs['app']['options'])
         self.assertEqual(inputs['play_track']['options'],['internal','internalsharing'])
-        self.assertEqual(set(inputs),{'app','branch','publish_to_play','play_track','version_code'})
+        self.assertEqual(set(inputs),{'app','branch','publish_to_play','play_track','version_code','upload_artifact'})
         self.assertEqual(release.registered_app(registry,'biblestories')['project_dir'],'mobile')
         self.assertEqual(release.registered_app(registry,'signlanguage')['package'],'at.persie0.signlanguage')
         with self.assertRaises(ValueError): release.registered_app(registry,'../bad')
@@ -82,3 +82,20 @@ class CapacitorReleaseTest(unittest.TestCase):
         pub=next(s for s in steps if s.get('name')=='Publish signed bundle to Play')
         self.assertIn("env.SIGNING_ENABLED == 'true'",pub['if']);self.assertIn('publish_play.py',pub['run'])
         self.assertNotIn('production',str(w))
+
+    def test_public_artifacts_and_play_are_opt_in(self):
+        w=yaml.safe_load((ROOT/'.github/workflows/play_capacitor_auto.yml').read_text())
+        inputs=w[True]['workflow_dispatch']['inputs']
+        self.assertFalse(inputs['publish_to_play']['default'])
+        self.assertFalse(inputs['upload_artifact']['default'])
+        steps={s.get('name'):s for s in w['jobs']['build']['steps']}
+        self.assertEqual(steps['Upload AAB artifact']['if'], 'inputs.upload_artifact')
+        self.assertIn('inputs.publish_to_play || inputs.upload_artifact',steps['Checkout shared Kotlin signing identity']['if'])
+        self.assertEqual(steps['Sign release AAB and verify upload certificate']['if'], 'inputs.publish_to_play || inputs.upload_artifact')
+        self.assertIn('SIGNING_ENABLED=false',steps['Build unsigned release AAB']['run'])
+
+    def test_little_bible_browser_installed_before_smoke(self):
+        w=yaml.safe_load((ROOT/'.github/workflows/play_capacitor_auto.yml').read_text())
+        steps={s.get('name'):s for s in w['jobs']['build']['steps']}
+        run=steps['Install npm dependencies and build/sync Android assets']['run']
+        self.assertRegex(run,r'biblestories\)\s+npx --no-install playwright install --with-deps chromium\s+npm test\s*;;')

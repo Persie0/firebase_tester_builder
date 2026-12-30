@@ -20,9 +20,13 @@ on:
         required: false
         default: ''
       publish_to_play:
-        description: 'Upload signed AAB to Google Play; otherwise build artifact only'
+        description: 'Upload signed AAB to Google Play; otherwise validate the build only'
         type: boolean
-        default: true
+        default: false
+      upload_artifact:
+        description: 'Opt in to a downloadable AAB in this PUBLIC builder repository'
+        type: boolean
+        default: false
       play_track:
         description: 'Google Play testing target'
         type: choice
@@ -114,7 +118,11 @@ jobs:
           case "$APP" in
             signlanguage) npm run test:motion ;;
             scienceworkout) npm run test:pose ;;
-            dartcounter|biblestories) npm test ;;
+            dartcounter) npm test ;;
+            biblestories)
+              npx --no-install playwright install --with-deps chromium
+              npm test
+              ;;
             *) echo '::error::No registered test policy'; exit 1 ;;
           esac
           if [[ "$GENERATED" == true ]]; then
@@ -192,6 +200,7 @@ jobs:
           mapfile -t bundles < <(find app/build/outputs/bundle/release -maxdepth 1 -type f -name '*.aab')
           [[ "${#bundles[@]}" == 1 ]] && test -s "${bundles[0]}"
           cp "${bundles[0]}" "$AAB_PATH"
+          echo 'SIGNING_ENABLED=false' >> "$GITHUB_ENV"
           python3 - <<'PYTHON'
           import os, re, zipfile
           with zipfile.ZipFile(os.environ["AAB_PATH"]) as z:
@@ -201,7 +210,7 @@ jobs:
 
       # Use the same upload identity as the Kotlin builder, without copying it into the app.
       - name: Checkout shared Kotlin signing identity
-        if: steps.target.outputs.signing == 'shared-kotlin'
+        if: (inputs.publish_to_play || inputs.upload_artifact) && steps.target.outputs.signing == 'shared-kotlin'
         uses: actions/checkout@v7.0.1
         with:
           repository: Persie0/Audiobooster
@@ -214,6 +223,7 @@ jobs:
           persist-credentials: false
 
       - name: Sign release AAB and verify upload certificate
+        if: inputs.publish_to_play || inputs.upload_artifact
         env:
           SIGNING_PROFILE: ${{ steps.target.outputs.signing }}
           SHARED_STORE_PASSWORD: ${{ steps.target.outputs.signing == 'shared-kotlin' && secrets.STORE_PASSWORD || '' }}
@@ -280,6 +290,7 @@ jobs:
           python3 builder/.github/scripts/play_native_symbols.py inspect "$AAB_PATH" "$ANDROID_ROOT/app/build"
           echo "Bundle: $PACKAGE_NAME ($BUILD_NUMBER), signed=$SIGNING_ENABLED" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload AAB artifact
+        if: inputs.upload_artifact
         uses: actions/upload-artifact@v7.0.2
         with:
           name: capacitor-${{ inputs.app }}-${{ env.BUILD_NUMBER }}-${{ env.SIGNING_ENABLED == 'true' && 'signed' || 'UNSIGNED-validation-only' }}
