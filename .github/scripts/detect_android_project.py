@@ -115,10 +115,10 @@ def is_gradle_app(root: Path, require_kotlin: bool) -> bool:
     return True
 
 
-def is_capacitor_app(root: Path) -> bool:
+def is_capacitor_app(root: Path, allow_generated: bool = False) -> bool:
     if not any((root / f"capacitor.config.{ext}").is_file() for ext in ("json", "ts", "js")):
         return False
-    if not is_gradle_app(root / "android", False):
+    if not is_gradle_app(root / "android", False) and not (allow_generated and not (root / "android").exists() and (root / "package-lock.json").is_file()):
         return False
     try:
         package = json.loads((root / "package.json").read_text(encoding="utf-8"))
@@ -133,17 +133,18 @@ def debug_project(workspace: Path, project: Path) -> dict[str, str] | None:
     root = project.parent if project != workspace and project.name == "android" else project
     if (root / "pubspec.yaml").is_file():
         return flutter_project(workspace, root)
-    if is_capacitor_app(root):
+    if is_capacitor_app(root, allow_generated=True):
         android = root / "android"
-        build_file = next(android / "app" / name for name in ("build.gradle.kts", "build.gradle") if (android / "app" / name).is_file())
-        wrapper = (android / "gradlew").is_file()
+        generated = not android.exists()
+        build_file = next((android / "app" / name for name in ("build.gradle.kts", "build.gradle") if (android / "app" / name).is_file()), android / "app" / "build.gradle")
+        wrapper = generated or (android / "gradlew").is_file()
         version = (root / ".nvmrc").read_text().strip() if (root / ".nvmrc").is_file() else "24"
         if not version or "\n" in version or "\r" in version:
             raise ValueError("Invalid .nvmrc")
         result = {"type": "capacitor", "root": str(android.relative_to(workspace)),
                   "web_root": str(root.relative_to(workspace)), "node_version": version,
                   "build_file": str(build_file.relative_to(workspace)), "has_wrapper": str(wrapper).lower(),
-                  "java_version": "21"}
+                  "java_version": "21", "generated": str(generated).lower()}
         if not wrapper:
             result["gradle_version"] = standalone_gradle_version(android)
         return result
@@ -195,6 +196,18 @@ def detect(workspace: Path, project_dir: str = "", mode: str = "auto", app_name:
         if len(matches) == 1:
             candidates = matches
 
+    if not candidates and mode == "debug" and not project_dir:
+        generated = []
+        for current, dirs, _ in os.walk(workspace):
+            root = Path(current)
+            depth = len(root.relative_to(workspace).parts)
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")) if depth < 3 else []
+            if is_capacitor_app(root, allow_generated=True) and not (root / "android").exists():
+                generated.append(root)
+        if len(generated) == 1:
+            return debug_project(workspace, generated[0])
+        if len(generated) > 1:
+            raise ValueError("Multiple generated Capacitor projects found; set project_dir explicitly")
     if not candidates:
         raise ValueError("No Android Gradle app detected (settings.gradle[.kts] and app/build.gradle[.kts] required)")
     if len(candidates) > 1:

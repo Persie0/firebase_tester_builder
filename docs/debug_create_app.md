@@ -50,3 +50,14 @@ The APK is a debug/test build and is intentionally marked as a prerelease.
 ## Safer per-repository alternative
 
 `debug_build_release_reusable.yml` is a reusable version of the same pipeline. A target repository can call it with its own `GITHUB_TOKEN` and `permissions: contents: write`, avoiding any cross-repository write token. This requires GitHub-hosted Actions runners to be available for the target repository.
+
+## Capacitor Android
+
+A Capacitor root with its package lock, CLI/core/Android dependencies and Android
+Gradle project is detected automatically. The native web build is selected from
+the repository's mobile/build:native/build scripts and synced for Android only.
+If the Android platform is absent, a unique lockfile-backed Capacitor root can
+also be generated with the installed CLI; specify project_dir for ambiguity.
+Little Bible (biblestories/mobile) uses its Android-only branding and release
+minification adapter. Existing Flutter, Godot and Kotlin release automation are
+separate. For signed Play AABs see [Capacitor release setup](../CAPACITOR_WORKFLOW_SETUP.md).

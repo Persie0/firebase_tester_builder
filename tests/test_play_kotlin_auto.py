@@ -131,6 +131,8 @@ class KotlinPlayAutoTest(unittest.TestCase):
                 "debug_build_release_reusable.yml",
                 "debug_create_app.yml",
                 "play_auto.yml",
+                "play_capacitor_auto.yml",
+                "play_godot_auto.yml",
                 "play_kotlin_auto.yml",
             ]
         )

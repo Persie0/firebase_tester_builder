@@ -1,0 +1,6 @@
+{
+  "signlanguage": {"package": "at.persie0.signlanguage", "project_dir": ".", "secret_prefix": "SIGNLANGUAGE", "signing": "shared-kotlin"},
+  "scienceworkout": {"package": "at.persie0.replab", "project_dir": ".", "secret_prefix": "SCIENCEWORKOUT", "signing": "shared-kotlin"},
+  "dartcounter": {"package": "com.persie0.dartcore", "project_dir": ".", "secret_prefix": "DARTCOUNTER", "signing": "shared-kotlin"},
+  "biblestories": {"package": "at.persie0.biblestories", "project_dir": "mobile", "secret_prefix": "BIBLESTORIES", "signing": "shared-kotlin", "generated": true}
+}

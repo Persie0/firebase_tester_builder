@@ -141,6 +141,8 @@ jobs:
           sparse-checkout: |
             .github/scripts/detect_android_project.py
             .github/scripts/detect_android_ndk.py
+            .github/scripts/build_capacitor_android.sh
+            .github/scripts/brand_biblestories_android.cjs
           sparse-checkout-cone-mode: false
 
       - name: Detect project type
@@ -175,26 +177,22 @@ jobs:
 
       - name: Build and sync Capacitor Android assets
         if: steps.project.outputs.type == 'capacitor'
+        env:
+          GENERATED: ${{ steps.project.outputs.generated }}
         shell: bash
         run: |
           set -euo pipefail
+          helper="$GITHUB_WORKSPACE/.firebase_builder_detector/.github/scripts"
           cd "$WEB_ROOT"
           npm ci
-          # Projects can define their native build mode (e.g. Vite dist-native).
-          # Restrict the mobile script shortcut to Android-only cap sync.
-          if node -e 'process.exit(/(?:^|&&)\s*(?:npx\s+)?cap sync\s*$/.test(require("./package.json").scripts?.mobile || "") ? 0 : 1)'; then
-            npm run mobile -- android
-          elif node -e 'process.exit(require("./package.json").scripts?.["build:native"] ? 0 : 1)'; then
-            npm run build:native
-            npx --no-install cap sync android
+          if [[ "$GENERATED" == true ]]; then
+            bash "$helper/build_capacitor_android.sh" generated
+            if [[ "$TARGET_OWNER/$TARGET_APP" == Persie0/biblestories ]]; then
+              node "$helper/brand_biblestories_android.cjs"
+            fi
           else
-            npm run build
-            npx --no-install cap sync android
+            bash "$helper/build_capacitor_android.sh"
           fi
-          test -s android/app/src/main/assets/public/index.html || {
-            echo '::error::Capacitor did not sync a usable web entry point to Android.'
-            exit 1
-          }
       - name: Setup Flutter
         if: steps.project.outputs.type == 'flutter'
         uses: subosito/flutter-action@v2
