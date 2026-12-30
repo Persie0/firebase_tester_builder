@@ -9,10 +9,10 @@ on:
         type: choice
         required: true
         options:
-          - signlanguage
-          - scienceworkout
-          - dartcounter
           - biblestories
+          - dartcounter
+          - scienceworkout
+          - signlanguage
         default: signlanguage
       branch:
         description: 'Branch/tag/SHA to build; empty uses default branch'

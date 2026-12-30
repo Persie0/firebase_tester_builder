@@ -10,13 +10,13 @@ on:
         type: choice
         options:
           - Audiobooster
-          - root_detection_app
           - fake_gps_detector
-          - resistor-scanner-android
           - NetworkDoctor
-          - video_upscaler_android
-          - SkipSilencePlayer
+          - resistor-scanner-android
+          - root_detection_app
           - sam3app
+          - SkipSilencePlayer
+          - video_upscaler_android
         default: Audiobooster
       publish_to_play:
         description: 'Upload release to Google Play (disable for apps without Play signing/setup)'

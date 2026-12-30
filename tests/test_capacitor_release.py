@@ -26,7 +26,7 @@ class CapacitorReleaseTest(unittest.TestCase):
         apps=json.loads(registry.read_text())
         workflow=yaml.safe_load((ROOT/'.github/workflows/play_capacitor_auto.yml').read_text())
         inputs=workflow[True]['workflow_dispatch']['inputs']
-        self.assertEqual(list(apps),inputs['app']['options'])
+        self.assertEqual(sorted(apps, key=str.casefold),inputs['app']['options'])
         self.assertEqual(inputs['play_track']['options'],['internal','internalsharing'])
         self.assertEqual(set(inputs),{'app','branch','publish_to_play','play_track','version_code','upload_artifact'})
         self.assertEqual(release.registered_app(registry,'biblestories')['project_dir'],'mobile')
