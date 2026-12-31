@@ -101,6 +101,25 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Setup Node for Little Bible Flutter
+        if: steps.project.outputs.type == 'flutter' && github.repository == 'Persie0/biblestories'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare Little Bible Flutter content
+        if: steps.project.outputs.type == 'flutter' && github.repository == 'Persie0/biblestories'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_ROOT"
+          node prepare.mjs
+          test -s lib/animation_key.dart
+          test -s sealed/stage.html.bin
+          test -s sealed/canvas.html.bin
+          test -s content/stories.json
+
       - name: Prepare generated Flutter platforms
         if: steps.project.outputs.type == 'flutter'
         shell: bash

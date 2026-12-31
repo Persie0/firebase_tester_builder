@@ -58,6 +58,13 @@ Gradle project is detected automatically. The native web build is selected from
 the repository's mobile/build:native/build scripts and synced for Android only.
 If the Android platform is absent, a unique lockfile-backed Capacitor root can
 also be generated with the installed CLI; specify project_dir for ambiguity.
-Little Bible (biblestories/mobile) uses its Android-only branding and release
-minification adapter. Existing Flutter, Godot and Kotlin release automation are
-separate. For signed Play AABs see [Capacitor release setup](../CAPACITOR_WORKFLOW_SETUP.md).
+The current Little Bible (Persie0/biblestories) Flutter root requires
+`node prepare.mjs` before Flutter commands. Both debug APK workflows install
+Node 24 and run the checked-out app's actual generator in the detected Flutter
+project root, before tests or APK assembly. The generator's failure or missing
+nonempty key/stages/catalog stops the build. Its generated key, sealed stages
+and static content remain in the runner workspace; the workflow still uploads
+only the intended debug APK, not those files or source scripts. Other Flutter
+apps are unchanged. Old Little Bible Capacitor branches (biblestories/mobile)
+retain their Android-only branding and release minification adapter. Existing
+Flutter, Godot and Kotlin release automation are separate. For signed Play AABs see [Capacitor release setup](../CAPACITOR_WORKFLOW_SETUP.md).
