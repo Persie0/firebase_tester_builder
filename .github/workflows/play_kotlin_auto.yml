@@ -15,6 +15,7 @@ on:
           - resistor-scanner-android
           - root_detection_app
           - sam3app
+          - scienceworkout
           - SkipSilencePlayer
           - video_upscaler_android
         default: Audiobooster
@@ -124,8 +125,23 @@ jobs:
           EOF
           echo 'Prepared the existing Resistor Scanner Google Play signing identity.'
 
+      # The existing Capacitor scienceworkout entry used shared-kotlin signing
+      # for the same at.persie0.replab ID. Reuse that exact upload identity.
+      - name: Checkout ScienceWorkout shared upload identity
+        if: inputs.app == 'scienceworkout'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: 'Persie0/Audiobooster'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
+          persist-credentials: false
+          path: .scienceworkout-signing
+          sparse-checkout: |
+            app/key.jks
+            key.properties
+          sparse-checkout-cone-mode: false
+
       - name: Checkout release policy
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         uses: actions/checkout@v7.0.1
         with:
           repository: 'Persie0/firebase_tester_builder'
@@ -154,8 +170,15 @@ jobs:
         shell: bash
         env:
           SELECTED_PROJECT_DIR: ${{ inputs.project_dir }}
+          KOTLIN_APP: ${{ inputs.app }}
         run: |
           set -euo pipefail
+          if [[ "$KOTLIN_APP" == scienceworkout ]]; then
+            case "${SELECTED_PROJECT_DIR:-}" in
+              ''|kotlin|kotlin/|./kotlin|./kotlin/) SELECTED_PROJECT_DIR=kotlin ;;
+              *) echo '::error::ScienceWorkout native Android project must be kotlin/ (old/ is archived Capacitor).'; exit 1 ;;
+            esac
+          fi
           python3 .firebase_builder_detector/.github/scripts/detect_android_project.py \
             --mode native-kotlin \
             --project-dir "${SELECTED_PROJECT_DIR:-}" \
@@ -207,8 +230,11 @@ jobs:
           echo "EULA source commit: $(git -C "$SOURCE" rev-parse HEAD)"
           rm -rf "$SOURCE"
 
+      # ScienceWorkout uses app-managed release Sentry initialization. Do not
+      # infer its server project slug or duplicate its DSN. Mapping upload is
+      # deferred until a verified project and embedded ProGuard UUID are available.
       - name: Resolve GlitchTip project from app DSN
-        if: inputs.publish_to_play
+        if: inputs.publish_to_play && inputs.app != 'scienceworkout'
         shell: bash
         env:
           KOTLIN_APP: ${{ inputs.app }}
@@ -354,6 +380,20 @@ jobs:
           echo "Package: $PACKAGE_NAME"
           echo "Compile SDK: ${COMPILE_SDK:-project default}${COMPILE_SDK_MINOR:+.$COMPILE_SDK_MINOR}"
 
+      - name: Verify ScienceWorkout native package and shared inputs
+        if: inputs.app == 'scienceworkout'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PACKAGE_NAME" = 'at.persie0.replab' || {
+            echo '::error::Unexpected ScienceWorkout application ID.'; exit 1
+          }
+          test "$(realpath "$PROJECT_ROOT")" = "$(realpath "$GITHUB_WORKSPACE/kotlin")"
+          test -s "$GITHUB_WORKSPACE/resources/catalog.json"
+          test -s "$GITHUB_WORKSPACE/resources/pose-profiles.json"
+          test -s "$GITHUB_WORKSPACE/resources/pose_landmarker_lite.task"
+          echo 'Verified RepLab native Kotlin project and shared catalog/model inputs.'
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
@@ -394,7 +434,7 @@ jobs:
           fi
 
       - name: Set keystore secrets
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         shell: bash
         run: |
           set -euo pipefail
@@ -407,10 +447,28 @@ jobs:
           fi
 
       - name: Configure keystore
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${{ inputs.app }}" == scienceworkout ]]; then
+            umask 077
+            trap 'rm -rf "$GITHUB_WORKSPACE/.scienceworkout-signing"' EXIT
+            grep -Fxq 'storeFile=./key.jks' .scienceworkout-signing/key.properties
+            grep -Fxq 'keyAlias=key' .scienceworkout-signing/key.properties
+            test -s .scienceworkout-signing/app/key.jks
+            test -n "$STORE_PASS" && test -n "$KEY_PASS" || {
+              echo '::error::Shared upload signing passwords are missing.'; exit 1
+            }
+            KEYSTORE_PATH="$RUNNER_TEMP/scienceworkout-upload.jks"
+            cp .scienceworkout-signing/app/key.jks "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
+            keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASS -alias key >/dev/null
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo 'KEY_ALIAS=key' >> "$GITHUB_ENV"
+            echo 'Verified existing RepLab shared upload identity.'
+            exit 0
+          fi
           PROPERTIES_FILE=''
           if [ -f "$PROJECT_ROOT/key.properties" ]; then
             PROPERTIES_FILE="$PROJECT_ROOT/key.properties"
@@ -519,7 +577,7 @@ jobs:
           } >> "$PROPS"
 
       - name: Run Kotlin unit tests and release lint
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         shell: bash
         run: |
           set -euo pipefail
@@ -635,6 +693,15 @@ jobs:
           test -n "$CODE"
           echo "BUILD_NUMBER=$CODE" >> "$GITHUB_ENV"
 
+      - name: Resolve artifact-only ScienceWorkout version
+        if: inputs.app == 'scienceworkout' && !inputs.publish_to_play
+        shell: bash
+        run: |
+          set -euo pipefail
+          CODE="$(grep -oP 'versionCode\s*=\s*\K[0-9]+' "$BUILD_FILE" | head -n1)"
+          test -n "$CODE"
+          echo "BUILD_NUMBER=$CODE" >> "$GITHUB_ENV"
+
       - name: Apply release version to Gradle app
         if: inputs.publish_to_play
         shell: bash
@@ -737,6 +804,37 @@ jobs:
           fi
           echo "AAB_PATH=$AAB_PATH" >> "$GITHUB_ENV"
 
+      - name: Sign ScienceWorkout release AAB and verify upload certificate
+        if: inputs.app == 'scienceworkout'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PACKAGE_NAME" = 'at.persie0.replab'
+          test -s "$KEYSTORE_PATH" && test -n "$STORE_PASS" && test -n "$KEY_PASS"
+          # Same JAR signing and certificate verification used for legacy RepLab.
+          expected=$(keytool -exportcert -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASS | sha256sum | cut -d' ' -f1)
+          entries=$(unzip -Z1 "$AAB_PATH")
+          mapfile -t signature_blocks < <(printf '%s\n' "$entries" | grep -Ei '^META-INF/[^/]+\.(RSA|DSA|EC)$' || true)
+          mapfile -t signature_files < <(printf '%s\n' "$entries" | grep -Ei '^META-INF/[^/]+\.SF$' || true)
+          if [[ "${#signature_blocks[@]}" == 0 && "${#signature_files[@]}" == 0 ]]; then
+            # The normal builder checkout has no project-held key.properties.
+            jarsigner -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASS -keypass:env KEY_PASS "$AAB_PATH" "$KEY_ALIAS"
+          elif [[ "${#signature_blocks[@]}" == 1 && "${#signature_files[@]}" == 1 ]]; then
+            # A caller's existing Gradle signing config may have signed the
+            # AAB. Verify the same identity below without signing it again.
+            echo 'Existing AAB signature found; checking its upload certificate.'
+          else
+            echo '::error::Incomplete or multiple AAB signatures; refusing to re-sign.'; exit 1
+          fi
+          jarsigner -verify "$AAB_PATH" > "$RUNNER_TEMP/scienceworkout-signature.txt"
+          grep -q 'jar verified\.' "$RUNNER_TEMP/scienceworkout-signature.txt"
+          if grep -qi 'unsigned entries' "$RUNNER_TEMP/scienceworkout-signature.txt"; then
+            echo '::error::AAB contains unsigned entries.'; exit 1
+          fi
+          actual=$(keytool -printcert -jarfile "$AAB_PATH" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$expected" || { echo '::error::RepLab AAB signer mismatch.'; exit 1; }
+          echo 'ScienceWorkout AAB upload certificate verified.'
+
       - name: Inspect native debug symbols in Play bundle
         shell: bash
         run: |
@@ -744,7 +842,7 @@ jobs:
           python3 .firebase_builder_detector/.github/scripts/play_native_symbols.py inspect "$AAB_PATH" "$PROJECT_ROOT/app/build"
 
       - name: Enforce global R8 25% gate
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         shell: bash
         run: |
           set -euo pipefail
@@ -762,8 +860,10 @@ jobs:
           fi
 
       # Equivalent to Flutter debug-symbol upload, but Android uses R8 mapping.txt.
+      # ScienceWorkout runtime crash tracking remains app-managed; symbol upload
+      # is deferred only for that app, not for other configured projects.
       - name: Sentry / GlitchTip R8 mapping upload
-        if: inputs.publish_to_play && (inputs.app != 'SkipSilencePlayer' || env.SENTRY_PROJECT != '')
+        if: inputs.publish_to_play && inputs.app != 'scienceworkout' && (inputs.app != 'SkipSilencePlayer' || env.SENTRY_PROJECT != '')
         continue-on-error: true
         env:
           GLITCHTIP_AUTH_TOKEN: ${{ secrets.GLITCHTIP_AUTH_TOKEN }}
@@ -811,11 +911,11 @@ jobs:
           glitchtip-cli debug-files upload "$MAPPING"
 
       - name: Download bundletool
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         run: wget -q https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar -O bundletool.jar
 
       - name: Verify built versionCode
-        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer'
+        if: inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout'
         shell: bash
         run: |
           set -euo pipefail
@@ -825,9 +925,15 @@ jobs:
             exit 1
           fi
           echo "Verified AAB versionCode $ACTUAL"
+          if [[ "${{ inputs.app }}" == scienceworkout ]]; then
+            ACTUAL_PACKAGE="$(java -jar bundletool.jar dump manifest --bundle="$AAB_PATH" --xpath=/manifest/@package | tr -d '\r\n')"
+            test "$ACTUAL_PACKAGE" = 'at.persie0.replab' || {
+              echo '::error::Unexpected RepLab package in built AAB.'; exit 1
+            }
+          fi
 
       - name: Extract universal APK
-        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && (inputs.build_apk || inputs.run_tests)
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && (inputs.build_apk || inputs.run_tests)
         shell: bash
         run: |
           set -euo pipefail
@@ -836,7 +942,7 @@ jobs:
           mv extracted_apk/universal.apk app-release.apk
 
       - name: Upload universal release APK artifact
-        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.build_apk
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && inputs.build_apk
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ inputs.app }}-kotlin-release-apk-${{ env.BUILD_NUMBER }}
@@ -864,19 +970,26 @@ jobs:
             --package "$PACKAGE_NAME" --bundle "$AAB_PATH" --track "$PLAY_TRACK"
 
       - name: Authenticate to Google Cloud
-        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && inputs.run_tests
         uses: google-github-actions/auth@v3.1.0
         with:
           credentials_json: '${{ secrets.GCP_CREDENTIALS }}'
 
       - name: Set up Cloud SDK
-        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && inputs.run_tests
         uses: google-github-actions/setup-gcloud@v3.0.1
 
       - name: Run Firebase Test Lab
-        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests
+        if: (inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && inputs.run_tests
         run: |
           gcloud firebase test android run             --app=app-release.apk             --type=robo             --device=model=MediumPhone.arm,version=34             --timeout=300s             --no-auto-google-login
+
+      - name: Remove ScienceWorkout temporary upload identity
+        if: always() && inputs.app == 'scienceworkout'
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/scienceworkout-upload.jks" "$RUNNER_TEMP/scienceworkout-signature.txt"
+          rm -rf "$GITHUB_WORKSPACE/.scienceworkout-signing"
 
       - name: Stop Gradle daemons
         if: always()
