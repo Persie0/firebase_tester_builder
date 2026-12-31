@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import yaml
@@ -171,7 +172,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 """,
-                "jarsigner": "#!/bin/sh\nif [ \"$1\" = -verify ]; then echo 'jar verified.'; fi\n",
+                "jarsigner": "#!/bin/sh\nif [ \"$1\" = -verify ]; then echo 'jar verified.'; else echo sign >> \"$SIGN_CALLS\"; fi\n",
                 "openssl": "#!/bin/sh\ncat\n",
             }.items():
                 file = bin_dir / name
@@ -196,13 +197,30 @@ esac
             self.assertIn(f"KEYSTORE_PATH={key}", env_file.read_text())
             self.assertIn("KEY_ALIAS=key", env_file.read_text())
             aab = root / "dummy.aab"
-            aab.write_bytes(b"dummy test AAB")
-            env.update(KEYSTORE_PATH=str(key), KEY_ALIAS="key", AAB_PATH=str(aab))
+            with zipfile.ZipFile(aab,"w") as archive:
+                archive.writestr("base/manifest/AndroidManifest.xml", b"dummy test manifest")
+            sign_calls = root / "sign-calls"
+            env.update(KEYSTORE_PATH=str(key), KEY_ALIAS="key", AAB_PATH=str(aab), SIGN_CALLS=str(sign_calls))
             script = steps["Sign ScienceWorkout release AAB and verify upload certificate"]["run"]
             self.assertEqual(subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(sign_calls.read_text(), "sign\n")
+            # Simulate the app's optional Gradle release signing configuration.
+            with zipfile.ZipFile(aab,"a") as archive:
+                archive.writestr("META-INF/UPLOAD.RSA", b"dummy signature block")
+                archive.writestr("META-INF/UPLOAD.SF", b"dummy signature file")
+            self.assertEqual(subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(sign_calls.read_text(), "sign\n")  # no second signing
             rejected = subprocess.run(["bash", "-c", script], cwd=root, env=dict(env, MISMATCH="1"), text=True, capture_output=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("RepLab AAB signer mismatch", rejected.stdout)
+            self.assertEqual(sign_calls.read_text(), "sign\n")
+            with zipfile.ZipFile(aab,"a") as archive:
+                archive.writestr("META-INF/OTHER.RSA", b"dummy second signer")
+                archive.writestr("META-INF/OTHER.SF", b"dummy second signature")
+            rejected = subprocess.run(["bash", "-c", script], cwd=root, env=env, text=True, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("Incomplete or multiple AAB signatures", rejected.stdout)
+            self.assertEqual(sign_calls.read_text(), "sign\n")
             cleanup = steps["Remove ScienceWorkout temporary upload identity"]["run"]
             self.assertEqual(subprocess.run(["bash", "-c", cleanup], cwd=root, env=env).returncode, 0)
             self.assertFalse(key.exists())
