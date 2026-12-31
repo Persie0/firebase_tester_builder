@@ -21,6 +21,7 @@ Supported layouts include:
 - Gradle project at the repository root
 - `android/`
 - `kotlin-android/` — used by `Persie0/SkipSilencePlayer`
+- `kotlin/` — used by `Persie0/scienceworkout` (RepLab)
 - `apps/player/android/` and similar deeper layouts
 
 The project wrapper is used if available; otherwise standalone Gradle is configured. Root and `android/` take priority when more than one Gradle app exists; otherwise, pass `project_dir` to explicitly select one.
@@ -32,6 +33,14 @@ The project wrapper is used if available; otherwise standalone Gradle is configu
 **Release AAB:** Actions → **Kotlin Play Store Automation**, choose `app=SkipSilencePlayer`, leave `project_dir` blank or set `kotlin-android`. The workflow uses the app's existing upload keystore and the shared `STORE_PASSWORD` / `KEY_PASSWORD` secrets, Java 21 and Android SDK 37.0. Set `publish_to_play=false` to build a signed test AAB without uploading to Play; enable `build_apk` for a signed universal APK, or `run_tests` for Firebase Test Lab Robo tests. Set `publish_to_play=true` and `play_track=internal` only after the app listing, service account, signing identity and permission declarations are ready. The Play workflow resolves the next versionCode automatically. Artifact-only mode retains the source versionCode.
 
 Skip Silence diagnostics are disabled unless the app-specific `SKIP_SILENCE_GLITCHTIP_DSN` secret and matching project ID/slug variables are configured (see [GlitchTip setup](kotlin-glitchtip.md)).
+
+## ScienceWorkout (RepLab)
+
+**Current native Android release:** Actions → **Kotlin Play Store Automation**, choose `app=scienceworkout`. Leave `project_dir` blank or use `kotlin`; the builder requires `kotlin/` and verifies `applicationId=at.persie0.replab` and the shared catalog/model inputs. The archived `old/` Capacitor tree is not a native release target. The legacy Capacitor workflow remains available for explicitly selected compatible older branches; both workflows are manual (`workflow_dispatch`), neither is scheduled.
+
+For validation, explicitly set **`publish_to_play=false`**. The workflow retains the source versionCode, runs unit tests and release lint, requires the existing global 25% R8 gate, builds a signed AAB with the same shared upload identity already registered for legacy RepLab, and optionally builds a universal APK (`build_apk=true`) or runs the Firebase Test Lab (`run_tests=true`). The temporary key is cleaned up and the signed AAB's certificate, application ID and versionCode are checked before artifacts or Play upload. The app must have a passing optimized release build; no broad keep rules or gate exceptions are added. The app currently has no GlitchTip initializer or DSN, so only its GlitchTip resolution/mapping upload is skipped. Do not copy another app's DSN.
+
+Only select `publish_to_play=true` when the signed native release has passed validation and the matching Play app/service account is ready. This invokes the same existing automatic Play versionCode handling and internal/internal-sharing tracks; no production track or live publication is triggered merely by adding the app to this workflow.
 
 Existing configured Kotlin apps use the previous release signing, Play version selection, EULA refresh, R8 verification, GlitchTip mapping uploads, and optional Firebase Test Lab when `publish_to_play=true`.
 

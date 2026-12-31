@@ -1,5 +1,12 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -69,10 +76,147 @@ class KotlinPlayAutoTest(unittest.TestCase):
         self.assertIn("Verify Skip Silence upload signing identity", self.kotlin)
         self.assertIn("at.persie0.skipsilenceplayer", self.kotlin)
         self.assertIn("Resolve artifact-only Skip Silence version", self.kotlin)
-        self.assertIn("(inputs.publish_to_play || inputs.app == 'SkipSilencePlayer') && inputs.run_tests", self.kotlin)
+        self.assertIn("(inputs.publish_to_play || inputs.app == 'SkipSilencePlayer' || inputs.app == 'scienceworkout') && inputs.run_tests", self.kotlin)
         self.assertIn("inputs.app == 'SkipSilencePlayer' && '21' || '17'", self.kotlin)
         self.assertIn("build-tools;37.0.0", self.kotlin)
         self.assertIn("- name: Upload Android release to Play Store\n        if: inputs.publish_to_play\n", self.kotlin)
+
+    def test_scienceworkout_is_native_manual_target_with_legacy_identity(self):
+        workflow = yaml.load(self.kotlin, Loader=yaml.BaseLoader)
+        self.assertEqual(list(workflow["on"]), ["workflow_dispatch"])
+        self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["app"]["options"].count("scienceworkout"), 1)
+        legacy = yaml.load((REPO_ROOT / ".github/workflows/play_capacitor_auto.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(list(legacy["on"]), ["workflow_dispatch"])
+        registry = json.loads((REPO_ROOT / "capacitor/apps.json").read_text())
+        self.assertEqual(registry["scienceworkout"]["package"], "at.persie0.replab")
+        self.assertEqual(registry["scienceworkout"]["signing"], "shared-kotlin")
+
+    def test_scienceworkout_guarded_nested_project_detection(self):
+        workflow = yaml.load(self.kotlin, Loader=yaml.BaseLoader)
+        step = next(s for s in workflow["jobs"]["build"]["steps"] if s.get("id") == "project")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            # Mirror the migrated native root and archived web root. The real
+            # common detector must select Kotlin and JDK21, not old/android.
+            for name in ("kotlin", "old/android"):
+                project = root / name
+                (project / "app/src/main/java").mkdir(parents=True)
+                (project / "app/src/main/java/MainActivity.kt").write_text("class MainActivity")
+                (project / "settings.gradle.kts").write_text('include(":app")')
+                (project / "app/build.gradle.kts").write_text('plugins { id("com.android.application") version "9.0.1" }')
+                (project / "gradlew").write_text("#!/bin/sh\n")
+                props = project / "gradle/wrapper/gradle-wrapper.properties"
+                props.parent.mkdir(parents=True)
+                props.write_text("distributionUrl=https://services.gradle.org/distributions/gradle-9.1.0-bin.zip\n")
+            target = root / ".firebase_builder_detector/.github/scripts/detect_android_project.py"
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / ".github/scripts/detect_android_project.py", target)
+            for choice in ("", "./kotlin", "kotlin/", "old/android"):
+                with self.subTest(choice=choice):
+                    for f in ("output", "env", "summary"):
+                        (root / f).write_text("")
+                    env = dict(os.environ, KOTLIN_APP="scienceworkout", SELECTED_PROJECT_DIR=choice,
+                               GITHUB_OUTPUT=str(root / "output"), GITHUB_ENV=str(root / "env"),
+                               GITHUB_STEP_SUMMARY=str(root / "summary"))
+                    r = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, text=True, capture_output=True)
+                    if choice == "old/android":
+                        self.assertNotEqual(r.returncode, 0)
+                        self.assertIn("must be kotlin/", r.stdout)
+                        self.assertEqual((root / "output").read_text(), "")
+                    else:
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        self.assertIn("PROJECT_ROOT=kotlin\n", (root / "env").read_text())
+                        self.assertIn("java_version=21\n", (root / "output").read_text())
+
+    def test_scienceworkout_signing_and_privacy_policy(self):
+        workflow = yaml.load(self.kotlin, Loader=yaml.BaseLoader)
+        steps = {s.get("name"):s for s in workflow["jobs"]["build"]["steps"] if s.get("name")}
+        checkout = steps["Checkout ScienceWorkout shared upload identity"]
+        self.assertEqual(checkout["if"], "inputs.app == 'scienceworkout'")
+        self.assertEqual(checkout["with"]["repository"], "Persie0/Audiobooster")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        self.assertIn("app/key.jks", checkout["with"]["sparse-checkout"])
+        config = steps["Configure keystore"]["run"]
+        self.assertIn('KEYSTORE_PATH="$RUNNER_TEMP/scienceworkout-upload.jks"', config)
+        self.assertIn("-storepass:env STORE_PASS -alias key", config)
+        sign = steps["Sign ScienceWorkout release AAB and verify upload certificate"]
+        self.assertEqual(sign["if"], "inputs.app == 'scienceworkout'")
+        self.assertIn("-keypass:env KEY_PASS", sign["run"])
+        self.assertIn('test "$actual" = "$expected"', sign["run"])
+        self.assertIn("unsigned entries", sign["run"])
+        self.assertIn("at.persie0.replab", steps["Verify ScienceWorkout native package and shared inputs"]["run"])
+        self.assertIn("/manifest/@package", steps["Verify built versionCode"]["run"])
+        self.assertIn("inputs.app != 'scienceworkout'", steps["Resolve GlitchTip project from app DSN"]["if"])
+        self.assertIn("inputs.app != 'scienceworkout'", steps["Sentry / GlitchTip R8 mapping upload"]["if"])
+        self.assertIn("always()", steps["Remove ScienceWorkout temporary upload identity"]["if"])
+        self.assertLess(self.kotlin.index("Sign ScienceWorkout release AAB"), self.kotlin.index("Upload Android release to Play Store"))
+
+    def test_scienceworkout_signing_shell_dry_run_fails_closed_on_wrong_certificate(self):
+        workflow = yaml.load(self.kotlin, Loader=yaml.BaseLoader)
+        steps = {s.get("name"):s for s in workflow["jobs"]["build"]["steps"] if s.get("name")}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            temp_dir = root / "runner"
+            temp_dir.mkdir()
+            # Dry run only: generated dummy key bytes and command stubs, no
+            # production credentials, Play requests or claimed genuine signature.
+            for name, script in {
+                "keytool": """#!/bin/sh
+case "$1" in
+  -list) exit 0 ;;
+  -exportcert) printf cert-a ;;
+  -printcert) if [ "${MISMATCH:-0}" = 1 ]; then printf cert-b; else printf cert-a; fi ;;
+  *) exit 1 ;;
+esac
+""",
+                "jarsigner": "#!/bin/sh\nif [ \"$1\" = -verify ]; then echo 'jar verified.'; fi\n",
+                "openssl": "#!/bin/sh\ncat\n",
+            }.items():
+                file = bin_dir / name
+                file.write_text(script)
+                file.chmod(0o700)
+            identity = root / ".scienceworkout-signing"
+            (identity / "app").mkdir(parents=True)
+            (identity / "app/key.jks").write_bytes(b"dummy test key")
+            (identity / "key.properties").write_text("storeFile=./key.jks\nkeyAlias=key\n")
+            env_file = root / "env"
+            env_file.write_text("")
+            env = dict(os.environ, PATH=str(bin_dir)+os.pathsep+os.environ["PATH"],
+                       GITHUB_WORKSPACE=str(root), RUNNER_TEMP=str(temp_dir), GITHUB_ENV=str(env_file),
+                       STORE_PASS="test-store-password", KEY_PASS="test-key-password", PACKAGE_NAME="at.persie0.replab")
+            config = steps["Configure keystore"]["run"].replace("${{ inputs.app }}", "scienceworkout")
+            r = subprocess.run(["bash", "-c", config], cwd=root, env=env, text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            key = temp_dir / "scienceworkout-upload.jks"
+            self.assertEqual(key.read_bytes(), b"dummy test key")
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(identity.exists())
+            self.assertIn(f"KEYSTORE_PATH={key}", env_file.read_text())
+            self.assertIn("KEY_ALIAS=key", env_file.read_text())
+            aab = root / "dummy.aab"
+            aab.write_bytes(b"dummy test AAB")
+            env.update(KEYSTORE_PATH=str(key), KEY_ALIAS="key", AAB_PATH=str(aab))
+            script = steps["Sign ScienceWorkout release AAB and verify upload certificate"]["run"]
+            self.assertEqual(subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True).returncode, 0)
+            rejected = subprocess.run(["bash", "-c", script], cwd=root, env=dict(env, MISMATCH="1"), text=True, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("RepLab AAB signer mismatch", rejected.stdout)
+            cleanup = steps["Remove ScienceWorkout temporary upload identity"]["run"]
+            self.assertEqual(subprocess.run(["bash", "-c", cleanup], cwd=root, env=env).returncode, 0)
+            self.assertFalse(key.exists())
+
+    def test_scienceworkout_artifact_no_play_api_and_r8_not_bypassed(self):
+        workflow = yaml.load(self.kotlin, Loader=yaml.BaseLoader)
+        steps = {s.get("name"):s for s in workflow["jobs"]["build"]["steps"] if s.get("name")}
+        for name in ("Resolve next Play versionCode", "Upload Android release to Play Store", "Install Play API helper"):
+            self.assertEqual(steps[name]["if"], "inputs.publish_to_play")
+        self.assertEqual(steps["Resolve artifact-only ScienceWorkout version"]["if"], "inputs.app == 'scienceworkout' && !inputs.publish_to_play")
+        for name in ("Run Kotlin unit tests and release lint", "Enforce global R8 25% gate", "Extract universal APK", "Run Firebase Test Lab"):
+            self.assertIn("inputs.app == 'scienceworkout'", steps[name]["if"])
+        self.assertIn("verify_r8_min_scores.py", steps["Enforce global R8 25% gate"]["run"])
+        self.assertLess(self.kotlin.index("Enforce global R8 25% gate"), self.kotlin.index("Upload Android release to Play Store"))
 
     def test_release_and_debug_workflows_are_separate(self):
         self.assertNotIn("build_variant", self.kotlin)
