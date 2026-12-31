@@ -230,6 +230,9 @@ jobs:
           echo "EULA source commit: $(git -C "$SOURCE" rev-parse HEAD)"
           rm -rf "$SOURCE"
 
+      # ScienceWorkout uses app-managed release Sentry initialization. Do not
+      # infer its server project slug or duplicate its DSN. Mapping upload is
+      # deferred until a verified project and embedded ProGuard UUID are available.
       - name: Resolve GlitchTip project from app DSN
         if: inputs.publish_to_play && inputs.app != 'scienceworkout'
         shell: bash
@@ -857,6 +860,8 @@ jobs:
           fi
 
       # Equivalent to Flutter debug-symbol upload, but Android uses R8 mapping.txt.
+      # ScienceWorkout runtime crash tracking remains app-managed; symbol upload
+      # is deferred only for that app, not for other configured projects.
       - name: Sentry / GlitchTip R8 mapping upload
         if: inputs.publish_to_play && inputs.app != 'scienceworkout' && (inputs.app != 'SkipSilencePlayer' || env.SENTRY_PROJECT != '')
         continue-on-error: true

@@ -149,6 +149,12 @@ class KotlinPlayAutoTest(unittest.TestCase):
         self.assertIn("/manifest/@package", steps["Verify built versionCode"]["run"])
         self.assertIn("inputs.app != 'scienceworkout'", steps["Resolve GlitchTip project from app DSN"]["if"])
         self.assertIn("inputs.app != 'scienceworkout'", steps["Sentry / GlitchTip R8 mapping upload"]["if"])
+        self.assertIn("ScienceWorkout uses app-managed release Sentry initialization", self.kotlin)
+        self.assertIn("verified project and embedded ProGuard UUID", self.kotlin)
+        docs = (REPO_ROOT / "docs" / "kotlin_subfolder_builds.md").read_text(encoding="utf-8")
+        self.assertIn("runtime crash tracking is preserved", docs)
+        self.assertIn("mapping upload is deferred until the server project slug is verified", docs)
+        self.assertNotIn("app currently has no GlitchTip initializer", docs)
         self.assertIn("always()", steps["Remove ScienceWorkout temporary upload identity"]["if"])
         self.assertLess(self.kotlin.index("Sign ScienceWorkout release AAB"), self.kotlin.index("Upload Android release to Play Store"))
 
