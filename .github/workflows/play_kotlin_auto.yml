@@ -10,6 +10,7 @@ on:
         type: choice
         options:
           - Audiobooster
+          - datarecoveryapp
           - fake_gps_detector
           - NetworkDoctor
           - resistor-scanner-android
