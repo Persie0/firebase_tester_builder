@@ -48,7 +48,7 @@ Each Kotlin repository applies `io.sentry.android.gradle` with
 The Gradle plugin packages a matching ProGuard UUID with the release, but it
 does **not** attempt a Sentry SaaS upload. After `:app:bundleRelease`, the
 public builder confirms that both `mapping.txt` and the metadata exist,
-installs the official `glitchtip-cli`, and executes
+installs `sentry-cli`, reads the UUID from the AAB,, and executes
 
 ```bash
 glitchtip-cli debug-files upload app/build/outputs/mapping/release/mapping.txt
@@ -56,8 +56,7 @@ glitchtip-cli debug-files upload app/build/outputs/mapping/release/mapping.txt
 
 with `SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT`, and
 `SENTRY_AUTH_TOKEN` set for that app. As in the Flutter workflow,
-the upload step has `continue-on-error: true`; check that step's output
-before treating a Play release as symbolicated.
+the upload step must succeed before the Play release proceeds.
 
 App-side Sentry only starts in release mode, with tracing, sessions, screenshots,
 view-hierarchy attachments, and default PII off; events remove user, server,
@@ -77,3 +76,5 @@ value. Never recover the old value into this documentation.
 ## Skip Silence Player (optional diagnostics)
 
 Unlike the earlier apps, Skip Silence reads its DSN from the Gradle environment. On Play releases, set `SKIP_SILENCE_GLITCHTIP_DSN` (repository Actions secret), `SKIP_SILENCE_GLITCHTIP_PROJECT` and `SKIP_SILENCE_GLITCHTIP_PROJECT_ID` (repository Actions variables) to its own existing GlitchTip project. The workflow verifies the HTTPS host, project ID and distinct slug, and passes the DSN to Gradle without printing it. With no DSN, release proceeds with reporting and mapping upload disabled. Test/artifact-only releases intentionally leave reporting disabled. Do not copy another app's DSN.
+
+Data Recovery (project ID 33, slug `datarecoveryapp`) and ScienceWorkout (project ID 30, slug `replab-android`) use their own app-initialized DSNs. Both require the Sentry Gradle plugin to embed the mapping UUID in the AAB. The builder reads that UUID from the actual bundle and passes it explicitly to `sentry-cli upload-proguard`; an absent or ambiguous UUID fails the upload.
