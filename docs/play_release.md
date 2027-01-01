@@ -28,3 +28,20 @@ Run the shared regression suite without releasing any app:
 python -m pip install google-api-python-client==2.204.1
 python -m unittest discover -s tests -v
 ```
+
+## Flutter build efficiency
+
+`play_auto.yml` selects the latest stable Flutter SDK on every run (no fixed
+version), caches that SDK and leaves per-app Dart pub caching disabled.
+Gradle setup uses the enhanced cache for this public central repository and
+excludes local build-cache outputs; dependency artifacts can be reused across
+apps. CI uses a 6 GiB Gradle heap, parallel workers and local build caching,
+without a separate oversized R8 heap. Only resource-related Gradle properties
+are overridden in the transient checkout; other Android/R8 rules are retained.
+
+Normal builds resolve dependencies with `flutter pub get` once. Set the
+optional `upgrade_appodeal` dispatch input to true explicitly to refresh the
+fork when it is present. Analyze, tests and AAB build reuse the resolved
+dependencies. The optional APK is still extracted from the AAB, not built
+again. No shared toolchain version is forced onto target app repositories;
+the NDK detector continues to install each project's required versions.

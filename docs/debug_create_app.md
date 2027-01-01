@@ -9,6 +9,7 @@ Workflow: `.github/workflows/debug_create_app.yml`
 - `app` — repository name, for example `3dimageapp`
 - `owner` — repository owner, defaults to `Persie0`
 - `branch` — optional branch, tag, or SHA; empty uses the target repository default branch
+- `upgrade_appodeal` — refresh the Appodeal Flutter fork explicitly; defaults to false (push triggers use normal resolution)
 - `project_dir` — optional Flutter, Capacitor, or Gradle Android project subfolder; autodetected when omitted (for example `kotlin-android`)
 
 ## Supported Android project layouts
@@ -68,3 +69,18 @@ only the intended debug APK, not those files or source scripts. Other Flutter
 apps are unchanged. Old Little Bible Capacitor branches (biblestories/mobile)
 retain their Android-only branding and release minification adapter. Existing
 Flutter, Godot and Kotlin release automation are separate. For signed Play AABs see [Capacitor release setup](../CAPACITOR_WORKFLOW_SETUP.md).
+
+## Build caches and Flutter SDK
+
+Both debug entrypoints resolve the latest stable Flutter SDK each run rather
+than pinning a version. The central build caches the SDK for Persie0 apps only;
+Dart pub caching is disabled to avoid a separate archive for each lockfile.
+Gradle wrapper and standalone builds now both use Gradle setup, with enhanced
+caching and local build-cache outputs excluded in the public central builder.
+External-owner targets cannot read or write this shared Gradle cache.
+The reusable workflow caches within the caller repository, not the central
+builder; private callers use the basic cache provider and a 4 GiB Gradle heap.
+Public Flutter jobs use a 6 GiB heap and concurrent Gradle workers, while
+preserving unrelated app properties. Each Flutter build resolves dependencies
+once, with optional `upgrade_appodeal` (also available to reusable callers),
+then uses that resolution for tests and debug assembly.

@@ -21,6 +21,11 @@ on:
         required: false
         default: ''
         type: string
+      upgrade_appodeal:
+        description: 'Refresh stack_appodeal_flutter instead of using the normal locked resolution'
+        required: false
+        type: boolean
+        default: false
       project_dir:
         description: 'Optional Flutter, Capacitor, or Android project subfolder (auto-detected if empty)'
         required: false
@@ -198,7 +203,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          cache: ${{ steps.target.outputs.owner == 'Persie0' }}
+          pub-cache: false
 
       - name: Setup Node for Little Bible Flutter
         if: steps.project.outputs.type == 'flutter' && steps.target.outputs.owner == 'Persie0' && steps.target.outputs.app == 'biblestories'
@@ -248,11 +254,15 @@ jobs:
             fi
           fi
 
-      - name: Setup standalone Gradle
-        if: steps.project.outputs.type == 'gradle-system' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'false')
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: ${{ steps.project.outputs.gradle_version }}
+          gradle-version: ${{ (steps.project.outputs.type == 'gradle-system' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'false')) && steps.project.outputs.gradle_version || '' }}
+          cache-provider: enhanced
+          cache-disabled: ${{ steps.target.outputs.owner != 'Persie0' }}
+          cache-cleanup: always
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
 
       - name: Install requested Android SDK
         shell: bash
@@ -321,6 +331,44 @@ jobs:
             rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           fi
 
+      - name: Configure Gradle memory
+        if: steps.project.outputs.type == 'flutter'
+        env:
+          GRADLE_HEAP: 6g
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${PROJECT_ROOT:-.}"
+          touch android/gradle.properties
+          # Replace only CI resource settings; keep app-specific Android/R8 rules.
+          sed -i -E '/^[[:space:]]*(org\.gradle\.(jvmargs|parallel|caching|workers\.max|daemon|vfs\.watch)|kotlin\.daemon\.jvmargs|kotlin\.compiler\.execution\.strategy|android\.r8\.jvmargs)[[:space:]]*[:=]/d' android/gradle.properties
+          # Do not concatenate the first setting onto a final line without a newline.
+          if [[ -s android/gradle.properties && $(tail -c1 android/gradle.properties | wc -l) -eq 0 ]]; then
+            printf '\n' >> android/gradle.properties
+          fi
+          {
+            echo "org.gradle.jvmargs=-Xmx${GRADLE_HEAP} -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 -XX:+UseParallelGC"
+            echo 'org.gradle.parallel=true'
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.daemon=false'
+            echo 'org.gradle.vfs.watch=false'
+            echo 'kotlin.compiler.execution.strategy=in-process'
+          } >> android/gradle.properties
+
+      - name: Resolve Flutter dependencies
+        if: steps.project.outputs.type == 'flutter'
+        env:
+          UPGRADE_APPODEAL: ${{ inputs.upgrade_appodeal || false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${PROJECT_ROOT:-.}"
+          if [[ "${UPGRADE_APPODEAL:-false}" == true ]] && grep -Eq '^[[:space:]]*stack_appodeal_flutter:' pubspec.yaml; then
+            flutter pub upgrade stack_appodeal_flutter
+          else
+            flutter pub get
+          fi
+
       - name: Run Flutter tests
         if: steps.project.outputs.type == 'flutter'
         continue-on-error: true
@@ -328,8 +376,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_ROOT"
-          flutter pub get
-          flutter test
+          flutter test --no-pub
 
       - name: Build Flutter debug APK
         if: steps.project.outputs.type == 'flutter'
@@ -337,8 +384,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_ROOT"
-          flutter pub get
-          flutter build apk --debug
+          flutter build apk --debug --no-pub
 
       - name: Build Android debug APK with Gradle wrapper
         if: steps.project.outputs.type == 'gradle-wrapper' || (steps.project.outputs.type == 'capacitor' && steps.project.outputs.has_wrapper == 'true')
