@@ -1,0 +1,83 @@
+name: PDF Studio private signing candidate
+on:
+  push:
+    branches:
+      - validation/pdfapp-sign-20270101
+    paths:
+      - .github/workflows/pdfapp-private-signing-validation.yml
+permissions:
+  contents: read
+concurrency:
+  group: pdfapp-private-sign-validation
+  cancel-in-progress: false
+jobs:
+  signed-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      TARGET_REPO: Persie0/pdfapp
+      APP_SHA: 'ae26a642b4e0b7a801db88957b335e0bfd03e338'
+    steps:
+      - name: Confirm private target
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN || secrets.PRIVATE_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$TARGET_REPO" --jq .private)" = true
+          echo 'Private target confirmed.'
+      - uses: actions/checkout@v5
+        with:
+          repository: Persie0/pdfapp
+          ref: 'ae26a642b4e0b7a801db88957b335e0bfd03e338'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN || secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
+          path: pdfapp
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - name: Sign and validate without publishing private contents
+        working-directory: pdfapp
+        env:
+          STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_SHA256: ${{ vars.PDFAPP_PLAY_UPLOAD_CERT_SHA256 }}
+        shell: bash
+        run: bash tools/shared_signed_candidate.sh
+      - name: Save verified candidate as a private draft (never publish)
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN || secrets.PRIVATE_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Refuse public targets and fail closed. No upload-artifact step and
+          # no Play/Firebase deployment or public release here.
+          test "$(gh api "repos/$TARGET_REPO" --jq .private)" = true
+          tag="pdfapp-validation-${APP_SHA:0:8}-$GITHUB_RUN_ID"
+          work="$RUNNER_TEMP/pdfapp-candidate"
+          test -s "$work/pdfapp-signed-candidate.aab"
+          test -s "$work/pdfapp-validation-evidence.zip"
+          # Do not log the private release URL or contents to the public runner.
+          gh release create "$tag" "$work/pdfapp-signed-candidate.aab" "$work/pdfapp-validation-evidence.zip" \
+            --repo "$TARGET_REPO" --target "$APP_SHA" --draft \
+            --title "PDF Studio signing validation candidate" \
+            --notes "Build-only candidate at $APP_SHA. Not for store release until registered upload certificate, legal configuration, mediation and device/sandbox checks are verified." \
+            >"$RUNNER_TEMP/pdfapp-draft-result" 2>&1 || { echo 'Private draft upload incomplete; inspect target draft before retry.'; exit 1; }
+          gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets \
+            >"$RUNNER_TEMP/pdfapp-draft-check"
+          jq -e '.isDraft and ([.assets[].name] | index("pdfapp-signed-candidate.aab") != null) and ([.assets[].name] | index("pdfapp-validation-evidence.zip") != null)' "$RUNNER_TEMP/pdfapp-draft-check" >/dev/null
+          echo 'Private draft and both assets verified; nothing published.'
+      - name: Clean transient private files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/pdfapp-candidate" "$RUNNER_TEMP/pdfapp-draft-result" "$RUNNER_TEMP/pdfapp-draft-check"
+          if [[ -d pdfapp ]]; then rm -rf pdfapp; fi
