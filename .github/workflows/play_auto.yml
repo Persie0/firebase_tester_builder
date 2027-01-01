@@ -40,6 +40,11 @@ on:
         required: false
         type: boolean
         default: false
+      upgrade_appodeal:
+        description: 'Refresh stack_appodeal_flutter instead of using the normal locked resolution'
+        required: false
+        type: boolean
+        default: false
       run_tests:
         description: 'Run Robo tests on Firebase Test Lab'
         required: false
@@ -128,6 +133,14 @@ jobs:
               sdkmanager "ndk;$NDK_VERSION" >/dev/null
             done
           fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: enhanced
+          cache-cleanup: always
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
 
       - name: Configure Skip Silence native debug symbols
         run: python3 .firebase_builder/.github/scripts/play_native_symbols.py configure kotlin-android/app/build.gradle.kts
@@ -268,16 +281,16 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
+          pub-cache: false
 
-      - name: Cache Gradle dependencies
-        uses: actions/cache@v6
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle.properties', 'pubspec.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          cache-provider: enhanced
+          cache-cleanup: always
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
 
       - name: Get package name
         shell: bash
@@ -335,38 +348,48 @@ jobs:
           testing: false
 
       - name: Configure Gradle memory
+        env:
+          GRADLE_HEAP: 6g
         shell: bash
         run: |
           set -euo pipefail
+          cd "${PROJECT_ROOT:-.}"
           touch android/gradle.properties
-          sed -i '/org.gradle.jvmargs=/d;/kotlin.daemon/d;/kotlin.compiler/d;/android.r8/d;/org.gradle.workers/d;/org.gradle.daemon=/d;/org.gradle.vfs.watch=/d' android/gradle.properties
+          # Replace only CI resource settings; keep app-specific Android/R8 rules.
+          sed -i -E '/^[[:space:]]*(org\.gradle\.(jvmargs|parallel|caching|workers\.max|daemon|vfs\.watch)|kotlin\.daemon\.jvmargs|kotlin\.compiler\.execution\.strategy|android\.r8\.jvmargs)[[:space:]]*[:=]/d' android/gradle.properties
+          # Do not concatenate the first setting onto a final line without a newline.
+          if [[ -s android/gradle.properties && $(tail -c1 android/gradle.properties | wc -l) -eq 0 ]]; then
+            printf '\n' >> android/gradle.properties
+          fi
           {
-            echo 'org.gradle.jvmargs=-Xms6g -Xmx13g -XX:+UseParallelGC -XX:ParallelGCThreads=2'
+            echo "org.gradle.jvmargs=-Xmx${GRADLE_HEAP} -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 -XX:+UseParallelGC"
+            echo 'org.gradle.parallel=true'
+            echo 'org.gradle.caching=true'
             echo 'org.gradle.daemon=false'
             echo 'org.gradle.vfs.watch=false'
-            echo 'org.gradle.workers.max=1'
             echo 'kotlin.compiler.execution.strategy=in-process'
-            echo 'android.r8.jvmargs=-Xmx6g -XX:+UseParallelGC'
           } >> android/gradle.properties
 
-      - name: Resolve Flutter dependencies (refresh Appodeal fork)
+      - name: Resolve Flutter dependencies
+        env:
+          UPGRADE_APPODEAL: ${{ inputs.upgrade_appodeal || false }}
         shell: bash
         run: |
           set -euo pipefail
-          if grep -Eq '^[[:space:]]*stack_appodeal_flutter:' pubspec.yaml; then
-            # A git ref such as main is still frozen by pubspec.lock until upgraded.
+          cd "${PROJECT_ROOT:-.}"
+          if [[ "${UPGRADE_APPODEAL:-false}" == true ]] && grep -Eq '^[[:space:]]*stack_appodeal_flutter:' pubspec.yaml; then
             flutter pub upgrade stack_appodeal_flutter
           else
             flutter pub get
           fi
 
       - name: Flutter analyze
-        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+        run: flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos
       - name: Flutter test
         shell: bash
         run: |
           if [ -d test ]; then
-            flutter test
+            flutter test --no-pub
           else
             echo 'No test directory found; skipping Flutter tests.'
           fi
@@ -553,7 +576,6 @@ jobs:
       - name: Build app bundle
         env:
           TOILET_DB_KEY_B64: ${{ secrets.TOILET_DB_KEY_B64 }}
-          GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xms6g -Xmx13g -XX:+UseParallelGC' -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=1 -Dandroid.r8.jvmargs='-Xmx6g'"
         shell: bash
         run: |
           set -uo pipefail
@@ -573,7 +595,7 @@ jobs:
             echo "Gradle/Flutter release build attempt $attempt/$max_attempts"
 
             set +e
-            flutter build appbundle "${DART_DEFINE_ARGS[@]}" \
+            flutter build appbundle --no-pub "${DART_DEFINE_ARGS[@]}" \
               --obfuscate \
               --split-debug-info=./build \
               --build-name="$BUILD_NAME" \
