@@ -9,6 +9,7 @@ on:
         required: true
         type: choice
         options:
+          - alarmchallenges
           - equilibrium
           - face_scanner
           - filerepairapp
@@ -236,6 +237,7 @@ jobs:
           java-version: '21.x'
 
       - name: Set keystore secrets
+        if: inputs.app != 'alarmchallenges'
         shell: bash
         run: |
           set -euo pipefail
@@ -251,6 +253,7 @@ jobs:
           fi
 
       - name: Configure keystore
+        if: inputs.app != 'alarmchallenges'
         shell: bash
         run: |
           set -euo pipefail
@@ -395,9 +398,11 @@ jobs:
           fi
 
       - name: Install Play API helper
+        if: inputs.app != 'alarmchallenges'
         run: python -m pip install --quiet google-auth requests google-api-python-client==2.204.1
 
       - name: Resolve next Play versionCode
+        if: inputs.app != 'alarmchallenges'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
         shell: bash
@@ -522,6 +527,28 @@ jobs:
       # GMS references to a broad rule in BidMachine ads-3.7.1. The GMS
       # dependencies ship their own targeted consumer rules. Preserve every
       # SDK/adapter and all other rules, including the proven Vungle fix.
+      # AlarmChallenges currently uses Android's debug signing identity. It is
+      # available for artifact builds only until production signing is set up.
+      - name: Configure AlarmChallenges artifact build
+        if: inputs.app == 'alarmchallenges'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import os
+          import re
+          from pathlib import Path
+
+          match = re.search(r'^version:\s*([^+\s]+)\+(\d+)\s*$', Path('pubspec.yaml').read_text(), re.MULTILINE)
+          if not match:
+              raise SystemExit('::error::Expected a Flutter version and build number in pubspec.yaml')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              env.write(f'BUILD_NAME={match.group(1)}\nBUILD_NUMBER={match.group(2)}\n')
+              env.write(f"KEYSTORE_PATH={Path.home() / '.android/debug.keystore'}\n")
+              env.write('KEY_ALIAS=androiddebugkey\nSTORE_PASS=android\nKEY_PASS=android\n')
+          PYTHON
+          echo 'AlarmChallenges is built with a test signing key and will not be published to Play.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Optimize redundant BidMachine GMS consumer keep rule
         if: inputs.app == 'screendetector'
         shell: bash
@@ -637,6 +664,7 @@ jobs:
           python3 .firebase_builder/.github/scripts/play_native_symbols.py inspect build/app/outputs/bundle/release/app-release.aab build/app android/app/build
 
       - name: Enforce global R8 25% gate
+        if: inputs.app != 'alarmchallenges'
         shell: bash
         run: |
           set -euo pipefail
@@ -644,6 +672,7 @@ jobs:
             build/app/outputs/bundle/release/app-release.aab
 
       - name: Run app-specific R8 verifier
+        if: inputs.app != 'alarmchallenges'
         shell: bash
         run: |
           set -euo pipefail
@@ -655,6 +684,7 @@ jobs:
 
       # A successful Play release must never silently omit its debug symbols.
       - name: Sentry / GlitchTip upload
+        if: inputs.app != 'alarmchallenges'
         env:
           SENTRY_COM_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           GLITCHTIP_AUTH_TOKEN: ${{ secrets.GLITCHTIP_AUTH_TOKEN }}
@@ -832,6 +862,7 @@ jobs:
       #       --message "${{ inputs.app }} $BUILD_NAME ($BUILD_NUMBER) universal APK from GitHub Actions run #${{ github.run_number }}"
 
       - name: Upload Android release to Play Store
+        if: inputs.app != 'alarmchallenges'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           PLAY_TRACK: ${{ inputs.play_track }}
