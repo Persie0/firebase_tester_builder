@@ -18,14 +18,49 @@ jobs:
       TARGET_REPO: Persie0/pdfapp
       APP_SHA: 'ae26a642b4e0b7a801db88957b335e0bfd03e338'
     steps:
-      - name: Confirm private target
+      - name: Select existing write-capable credential without exposing it
+        id: choose
         env:
-          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN || secrets.PRIVATE_REPO_TOKEN }}
+          TOKEN_PRIVATE: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          TOKEN_GH: ${{ secrets.GH_TOKEN }}
+          TOKEN_RELEASE: ${{ secrets.GH_RELEASE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only read repository metadata to choose amongst the same
+          # existing credentials used by the shared debug release workflow.
+          for candidate in TOKEN_PRIVATE TOKEN_GH TOKEN_RELEASE; do
+            token="${!candidate}"
+            [[ -n "$token" ]] || continue
+            if [[ "$(GH_TOKEN="$token" gh api "repos/$TARGET_REPO" --jq '.private == true and .permissions.push == true' 2>/dev/null || true)" == true ]]; then
+              echo "credential=$candidate" >> "$GITHUB_OUTPUT"
+              echo 'Private target and repository push permission verified.'
+              exit 0
+            fi
+          done
+          echo 'No configured shared credential reports write access to the private target.'
+          exit 1
+      - name: Create and verify private draft before expensive build
+        env:
+          GH_TOKEN: ${{ steps.choose.outputs.credential == 'TOKEN_PRIVATE' && secrets.PRIVATE_REPO_TOKEN || steps.choose.outputs.credential == 'TOKEN_GH' && secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(gh api "repos/$TARGET_REPO" --jq .private)" = true
-          echo 'Private target confirmed.'
+          tag="pdfapp-validation-${APP_SHA:0:8}-$GITHUB_RUN_ID"
+          if ! gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets >"$RUNNER_TEMP/pdfapp-draft-check" 2>/dev/null; then
+            if ! gh release create "$tag" --repo "$TARGET_REPO" --target "$APP_SHA" --draft \
+              --title "PDF Studio signing validation candidate" \
+              --notes "Validation only at $APP_SHA. Build pending. Never publish until registered upload certificate, legal configuration, mediation and device/sandbox checks are verified." \
+              >"$RUNNER_TEMP/pdfapp-draft-result" 2>&1; then
+              status="$(grep -oE 'HTTP [0-9]{3}' "$RUNNER_TEMP/pdfapp-draft-result" | head -n 1 || true)"
+              printf 'Private draft creation failed (%s); no signed build started.\n' "${status:-no HTTP status available}"
+              exit 1
+            fi
+          fi
+          gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets >"$RUNNER_TEMP/pdfapp-draft-check"
+          jq -e '.isDraft and (.assets | length == 0)' "$RUNNER_TEMP/pdfapp-draft-check" >/dev/null
+          echo 'Empty private draft verified; beginning build.'
       - uses: actions/checkout@v5
         with:
           repository: Persie0/pdfapp
@@ -52,27 +87,25 @@ jobs:
           EXPECTED_SHA256: ${{ vars.PDFAPP_PLAY_UPLOAD_CERT_SHA256 }}
         shell: bash
         run: bash tools/shared_signed_candidate.sh
-      - name: Save verified candidate as a private draft (never publish)
+      - name: Upload to existing verified private draft (never publish)
         env:
-          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GH_TOKEN || secrets.PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ steps.choose.outputs.credential == 'TOKEN_PRIVATE' && secrets.PRIVATE_REPO_TOKEN || steps.choose.outputs.credential == 'TOKEN_GH' && secrets.GH_TOKEN || secrets.GH_RELEASE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          # Refuse public targets and fail closed. No upload-artifact step and
-          # no Play/Firebase deployment or public release here.
           test "$(gh api "repos/$TARGET_REPO" --jq .private)" = true
           tag="pdfapp-validation-${APP_SHA:0:8}-$GITHUB_RUN_ID"
           work="$RUNNER_TEMP/pdfapp-candidate"
           test -s "$work/pdfapp-signed-candidate.aab"
           test -s "$work/pdfapp-validation-evidence.zip"
-          # Do not log the private release URL or contents to the public runner.
-          gh release create "$tag" "$work/pdfapp-signed-candidate.aab" "$work/pdfapp-validation-evidence.zip" \
-            --repo "$TARGET_REPO" --target "$APP_SHA" --draft \
-            --title "PDF Studio signing validation candidate" \
-            --notes "Build-only candidate at $APP_SHA. Not for store release until registered upload certificate, legal configuration, mediation and device/sandbox checks are verified." \
-            >"$RUNNER_TEMP/pdfapp-draft-result" 2>&1 || { echo 'Private draft upload incomplete; inspect target draft before retry.'; exit 1; }
-          gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets \
-            >"$RUNNER_TEMP/pdfapp-draft-check"
+          gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets >"$RUNNER_TEMP/pdfapp-draft-check"
+          jq -e '.isDraft and (.assets | length == 0)' "$RUNNER_TEMP/pdfapp-draft-check" >/dev/null
+          if ! gh release upload "$tag" "$work/pdfapp-signed-candidate.aab" "$work/pdfapp-validation-evidence.zip" --repo "$TARGET_REPO" >"$RUNNER_TEMP/pdfapp-draft-result" 2>&1; then
+            status="$(grep -oE 'HTTP [0-9]{3}' "$RUNNER_TEMP/pdfapp-draft-result" | head -n 1 || true)"
+            printf 'Private draft upload incomplete (%s); inspect existing draft before retry.\n' "${status:-no HTTP status available}"
+            exit 1
+          fi
+          gh release view "$tag" --repo "$TARGET_REPO" --json isDraft,assets >"$RUNNER_TEMP/pdfapp-draft-check"
           jq -e '.isDraft and ([.assets[].name] | index("pdfapp-signed-candidate.aab") != null) and ([.assets[].name] | index("pdfapp-validation-evidence.zip") != null)' "$RUNNER_TEMP/pdfapp-draft-check" >/dev/null
           echo 'Private draft and both assets verified; nothing published.'
       - name: Clean transient private files
